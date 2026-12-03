@@ -1,0 +1,19 @@
+#!/bin/sh
+# Reject pushes to the upstream repository (pithings/unkernel).
+#
+# TeamFlaxia/unkernel is a GitHub fork of pithings/unkernel. Everything —
+# branches and pull requests — belongs in the fork. gh auto-resolves a fork's
+# upstream as the PR base, and `git push upstream` only fails loudly thanks to
+# the disabled push URL, so this hook is the second line of defense that also
+# protects fresh clones (activated via the package.json `prepare` script).
+while read -r _local_ref _local_sha _remote_ref remote_name; do
+  url=$(git remote get-url --push "$remote_name" 2>/dev/null)
+  case "$remote_name $url" in
+    upstream\ *|*pithings/unkernel*)
+      echo "ERROR: refusing push to upstream remote '${remote_name}' (${url})." >&2
+      echo "       Push to TeamFlaxia/unkernel instead; PRs must target the fork." >&2
+      exit 1
+      ;;
+  esac
+done
+exit 0

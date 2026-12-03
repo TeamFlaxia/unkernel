@@ -49,6 +49,7 @@
     "node": ">=26"
   },
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
     "build": "obuild",
     "typecheck": "tsc -p .",
     "test": "pnpm typecheck && pnpm test:block && pnpm test:net && pnpm test:tty && pnpm test:http && pnpm test:ws && pnpm test:9p && pnpm test:distro-fetch && pnpm test:distro && pnpm test:gl-gpu && pnpm test:vk && pnpm test:va && pnpm test:audio && pnpm test:serial-host && pnpm test:bluetooth-host && pnpm test:usb-host",
