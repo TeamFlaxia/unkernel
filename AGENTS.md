@@ -75,8 +75,8 @@ These cut across areas; each area file lists its own invariants.
   bundle) or `kernel/build.sh distro [NAME]` (the images and
   `distros.json`); guest/README.md.
 - **Page**: kernel and guest changes reach the deployed page with the next
-  release (`.github/workflows/release.yml`, which the maintainer runs
-  by hand; web.md).
+  release (`.github/workflows/release.yml`, which runs on every push to
+  main; web.md).
 
 ## Conventions
 

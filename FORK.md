@@ -9,25 +9,44 @@ This is TeamFlaxia's fork of [pithings/unkernel](https://github.com/pithings/unk
 
 - `origin` → `https://github.com/TeamFlaxia/unkernel`
 - `upstream` → `https://github.com/pithings/unkernel` (fetch-only; we never push to it)
-- **Sync only when upstream updates.** When `pithings/unkernel` moves, pull it
-  into `main`, rebuild `dist`, and cut a new tag:
+- **Automated, daily.** `.github/workflows/upstream-sync.yml` (03:00 JST and
+  on demand) merges `upstream/main` into `sync/upstream`, opens a pull
+  request and turns on auto-merge, so it lands once `ci.yml` is green. A
+  conflict opens (or comments on) the `[upstream-sync] merge conflict` issue
+  instead.
+- **Merge sync pull requests with a merge commit.** Squashing or rebasing
+  drops the common ancestor with upstream, and the next sync conflicts on
+  everything.
+- Repo settings this needs: Actions may create pull requests, auto-merge is
+  enabled, and `main`'s ruleset requires the `ci.yml` checks without a
+  review requirement.
+- Manual fallback (conflicts, or a hotfix):
 
 ```sh
 git fetch upstream
 git merge upstream/main        # resolve any Flaxia-specific changes
-# rebuild dist (Node >=24, Zig 0.16, clang >=21, ninja, bc, pnpm)
-pnpm install && pnpm build     # after kernel/guest rebuild as needed
-git add dist package.json && git commit -m "dist: rebuild for vX.Y.Z"
-git tag vX.Y.Z && git push origin main vX.Y.Z
+git push origin main
 ```
 
-We do not run continuous sync; Flaxia pins a tag.
+## Release + tag
+
+`.github/workflows/release.yml` runs on every push to `main` (and on
+demand): it builds everything, commits the built `dist/` on top of the
+pushed commit, tags it `v<package.json version>-<YYMMDD>-<commit>` and
+publishes the GitHub release. Nothing is published to npm.
+
+- The `dist` commit is pushed to `main` when the ruleset allows Actions to
+  bypass it; otherwise the run warns and only the tag carries the `dist`.
+- `package.json` keeps upstream's version in the tree: the tag, not
+  `package.json`, carries the release version (a stamped version committed
+  to `main` would conflict on every upstream sync).
 
 ## dist + tag
 
 - `dist/` **is committed** (SDK `web.mjs`/`node.mjs`, `unkernel.wasm`,
   `virgl.*`, `kwvk-naga.wasm`). No `prepare` build for consumers.
-- Consumers install `"unkernel": "github:TeamFlaxia/unkernel#vX.Y.Z"`.
+- Consumers install `"unkernel": "github:TeamFlaxia/unkernel#vX.Y.Z"`; the
+  consuming repository updates the pin to the newest tag.
 - The `dist` build itself needs Node >=24, Zig 0.16, clang >=21, ninja, bc,
   pnpm and a full `kernel/build.sh` + `guest/build.sh`; it runs in our CI /
   locally, not in the consumer.

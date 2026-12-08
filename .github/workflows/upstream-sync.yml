@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 TeamFlaxia
+#
+# Daily upstream sync: merge pithings/unkernel's main into this fork through
+# a pull request, and turn on auto-merge so it lands once CI is green. A
+# merge conflict opens (or comments on) an issue instead, and a human
+# resolves it.
+#
+# Repository settings this needs: Actions may create pull requests,
+# auto-merge is enabled, and main's ruleset requires the ci.yml checks (no
+# review requirement), with merge commits allowed (squash and rebase must
+# not be used for these PRs).
+name: Upstream sync
+
+on:
+  schedule:
+    - cron: "0 18 * * *" # 03:00 JST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sync:
+    name: Merge upstream/main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BRANCH: sync/upstream
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Merge upstream/main
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/pithings/unkernel.git
+          git fetch --no-tags upstream "+refs/heads/main:refs/remotes/upstream/main"
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "main is up to date with upstream/main"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git switch -C "$BRANCH"
+          if ! git merge --no-ff -m "Merge upstream/main into main" upstream/main; then
+            git diff --name-only --diff-filter=U > /tmp/conflicts.txt || true
+            git merge --abort || true
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "The daily upstream sync could not merge [pithings/unkernel](https://github.com/pithings/unkernel)'s \`main\` into \`main\`."
+              echo
+              echo "Conflicted files:"
+              echo
+              echo '```'
+              cat /tmp/conflicts.txt
+              echo '```'
+              echo
+              echo "Resolve locally, then push to \`$BRANCH\` (the sync pull request picks it up):"
+              echo
+              echo '```sh'
+              echo "git fetch origin && git switch $BRANCH"
+              echo "git remote add upstream https://github.com/pithings/unkernel.git 2>/dev/null || true"
+              echo "git fetch upstream && git merge upstream/main"
+              echo "# resolve the conflicts, then:"
+              echo "git push origin $BRANCH"
+              echo '```'
+            } > /tmp/issue.md
+            number=$(gh issue list --state open --limit 100 --json number,title \
+              --jq '[.[] | select(.title == "[upstream-sync] merge conflict") | .number][0] // empty')
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body-file /tmp/issue.md
+            else
+              gh issue create --title "[upstream-sync] merge conflict" --body-file /tmp/issue.md
+            fi
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push and open the pull request
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" || true
+          git push --force-with-lease origin "HEAD:refs/heads/$BRANCH"
+          number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            count=$(git rev-list --count HEAD^1..HEAD^2)
+            {
+              echo "Merges [pithings/unkernel](https://github.com/pithings/unkernel) \`main\` into this fork ($count upstream commit(s))."
+              echo
+              echo "**Merge with a merge commit.** Squashing or rebasing drops the common ancestor with upstream, and the next sync conflicts on everything."
+            } > /tmp/pr.md
+            gh pr create --base main --head "$BRANCH" --title "Merge upstream/main" --body-file /tmp/pr.md
+            number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          if [ -z "$(gh pr view "$number" --json autoMergeRequest --jq '.autoMergeRequest // empty')" ]; then
+            gh pr merge "$number" --auto --merge
+          fi

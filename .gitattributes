@@ -1,0 +1,3 @@
+# Built output: committed for `github:` consumers and rebuilt on release.
+# Reviewing a wasm diff as text is noise; the source diff is the review.
+dist/**/*.wasm -diff

@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
 #
+# Fork (TeamFlaxia/unkernel): every push to main releases. The build's dist
+# is committed on top of the pushed commit, that commit is tagged, and the
+# GitHub release is published. Nothing is published to npm. See FORK.md.
+#
 # Release: build everything from source (patched wasm-ld, the UP and SMP
 # kernels, the data disk template, the base bundle unkernel.wasm with its
 # SMP patch, the distro images alpine.erofs and debian.erofs and their
@@ -52,6 +56,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -403,6 +408,13 @@ jobs:
           cmp dist/unkernel.wasm vendor/build/bundle/unkernel.wasm
           cmp dist/virgl.wasm vendor/build/gl-wasm/virgl.wasm
           cmp dist/kwvk-naga.wasm vendor/build/vk/kwvk-naga.wasm
+      # The fork distributes through git tags (no npm package), so the
+      # release job commits this dist on the tagged commit.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
       # The api suite (~85 s) runs once, on the built package: the same code
       # as the sources, plus the packaging (its distro tests read
       # vendor/build/distro/alpine.erofs).
@@ -459,68 +471,57 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  # Every step can run again ("Re-run failed jobs"): the tag, the npm
-  # version and the GitHub release are each skipped when they exist.
+  # Every step can run again ("Re-run failed jobs"): the tag and the GitHub
+  # release are each skipped when they exist.
   release:
-    name: Tag, publish to npm and on GitHub
+    name: Tag and publish on GitHub
     needs: [guard, build]
     if: needs.guard.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write # the tag and the GitHub release
-      id-token: write # npm trusted publishing (OIDC, no token) and provenance
+      contents: write # the dist commit, the tag and the GitHub release
     steps:
-      # History and tags only (no blobs), to find the previous tag for the
-      # release notes.
+      # Full history and tags: the dist commit goes on main, and the release
+      # notes need the previous tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
-          filter: tree:0
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: out
 
-      # A pushed tag exists already; a manual release creates it here, on the
-      # commit that was built.
-      - name: Create the tag
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: .
+
+      # On main, commit the built dist on top of the pushed commit and tag
+      # that commit, so the tag's tree matches its sources. A tag run (a
+      # re-release) keeps its tag.
+      - name: Commit dist and create the tag
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.guard.outputs.version }}
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist
+          if [ "$GITHUB_REF" = refs/heads/main ] && ! git diff --cached --quiet; then
+            git commit -m "dist: rebuild for $TAG"
+            git push origin HEAD:main ||
+              echo "::warning::main refused the dist commit (branch protection?); the tag below still carries it"
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent 2>/dev/null; then
             echo "$TAG exists"
           else
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
-            echo "created $TAG at $GITHUB_SHA"
+            git tag "$TAG"
+            git push origin "$TAG"
+            echo "created $TAG at $(git rev-parse --short HEAD)"
           fi
-
-      # Trusted publishing needs npm >= 11.5.1 (Node 26 has it). npmjs.com
-      # trusts this workflow file (release.yml) of this repository; no token.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-
-      # Every release goes to the dist-tag latest. npm refuses to publish a
-      # semver prerelease (every generated version) without an explicit
-      # --tag, hence the flag. Only this repository publishes the package: a
-      # fork that runs the workflow releases on GitHub only.
-      - name: Publish to npm
-        if: github.repository == 'pithings/unkernel'
-        env:
-          VERSION: ${{ needs.guard.outputs.version }}
-        run: |
-          npm --version
-          if [ "$(npm view "unkernel@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
-            echo "unkernel@$VERSION is on npm already"
-            exit 0
-          fi
-          npm publish ./out/unkernel.tgz --access public --provenance --tag latest
 
       - name: Publish the GitHub release
         env:
