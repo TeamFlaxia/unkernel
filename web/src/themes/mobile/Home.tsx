@@ -17,7 +17,8 @@
 // Android: the notification shade), a swipe up `onSwipeUp` (Android: the app
 // list). Each has its tap: the search field, the status bar.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { GROUPS } from "../../apps/index.ts";
+import { groups } from "../../apps/index.ts";
+import { useInstalledGroups } from "../../installed.ts";
 import { openPinned } from "../../components/Dock.tsx";
 import { setLauncher } from "../../launcher.ts";
 import { useHomeApps, type HomeApp, type HomeFolder } from "./apps.ts";
@@ -153,13 +154,14 @@ function PinnedTile({ t, dock }: { t: HomeApp; dock: string }) {
 /** A folder open over the home screen: its name, its apps; a tap outside, Esc or a back gesture closes it. */
 export function FolderView({ f, dock, title, onClose, id = "m-folder" }: { f: HomeFolder; dock: string; title?: (f: HomeFolder) => ReactNode; onClose: () => void; id?: string }) {
 	const box = useRef<HTMLDivElement>(null);
+	useInstalledGroups(); // the guest's list arrives after boot
 	useEffect(() => {
 		const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); onClose(); } };
 		addEventListener("keydown", key, true);
 		box.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
 		return () => removeEventListener("keydown", key, true);
 	}, [onClose]);
-	const group = GROUPS.find((g) => g.id === f.id);
+	const group = groups().find((g) => g.id === f.id);
 	return (
 		<div className="m-folder-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
 			<div ref={box} id={id} role="dialog" aria-label={f.title} className="m-folder-view">
