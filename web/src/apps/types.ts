@@ -22,6 +22,7 @@
 //   appMeta()), and is also a Wayland window's whose app id is the app's
 //   (waylandIds; wayland/host.ts).
 import type { ReactNode } from "react";
+import type { DesktopEntry } from "./desktop-file.ts";
 import type { FileSpec } from "../download.ts";
 import type { CommandId } from "../keys.ts";
 
@@ -164,6 +165,12 @@ export interface TerminalApp extends AppBase {
 	 * such a window stands for this app (appwindows.ts waylandApp()).
 	 */
 	waylandIds?: string[];
+	/**
+	 * Set for an app read from the guest's installed desktop entries
+	 * (installed.ts): launching runs its Exec, and packages, files,
+	 * downloads and commands do not apply.
+	 */
+	desktop?: DesktopEntry;
 }
 
 /**

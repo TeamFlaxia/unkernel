@@ -2552,21 +2552,24 @@ that leave out this boot's distro)
 is dimmed, with why. An app with `hidden` set is left out (Browser, which
 opens by itself, among them).
 
-The apps are in `src/apps/` (`apps/types.ts`, described at its top): one
-file per app in its group's folder, whose `index.ts` declares the group
-with `defineGroup()` (title, icon, colours; `inline`: at the top level)
-and lists its apps in order; `apps/index.ts` lists the groups (`GROUPS`)
-and every app (`APPS`). An app's `kind` is `page`, one of the page's own
-windows, which it opens itself (Terminal, Browser, Settings, System; the
-same declaration is its window's `AppMeta`), or `terminal` (the default),
-which `launcher.ts` runs. An app's `icon` is a glyph or a pictogram as
-inline SVG markup (static strings in the app file, set as inner HTML):
-project logos from Simple Icons (CC0, the slug in a comment), else the
-project's own mark from its site (the source in a comment), crafted ones
-otherwise. Apps on the guest's display (the Display window) use its
-framebuffer, or X on its DRM device (`apps/xkms.ts`: X + glamor and the
-games without a Wayland backend that works here); the other graphical
-apps are Wayland windows (Wayland desktop, above).
+The apps are in `src/apps/`: `system/` holds the page's own apps
+(`PageApp`: Terminal, Browser, Settings, System, Docs), its `index.ts`
+declaring the inline group. The guest's apps are not in the page:
+`installed.ts` reads the guest's `XDG_DATA_HOME/applications`,
+`/usr/local/share/applications` and `/usr/share/applications` `.desktop`
+files at runtime (one `vm.exec()`; `apps/desktop-file.ts` parses them,
+`apps/desktop-apps.ts` buckets them by their Categories) and registers
+them in the page's desktop (`wm.ts desktop.apps`, which the Dock's pins
+resolve against). **Only installed apps are listed**: an entry appears
+with its package and is gone without it. A `Terminal=true` entry runs its
+Exec in a terminal; otherwise the Exec starts a Wayland app (its
+`StartupWMClass` maps its window). The launcher refreshes the list each
+time it opens. A page app's `icon` is a glyph or a pictogram as inline SVG
+markup (static strings in the app file, set as inner HTML): project logos
+from Simple Icons (CC0, the slug in a comment), else the project's own
+mark from its site (the source in a comment), crafted ones otherwise.
+Apps on the guest's display (the Display window) use its framebuffer; the
+other graphical apps are Wayland windows (Wayland desktop, above).
 
 The page ships no assets for terminal apps, so one is text only
 (`TerminalApp`, `launcher.ts` described at its top). `launch()` first

@@ -75,3 +75,11 @@ XWS_VERSION=0.8.3-1.fc43
 XWS_RPM="xwayland-satellite-$XWS_VERSION.aarch64.rpm"
 XWS_URL="https://kojipkgs.fedoraproject.org/packages/xwayland-satellite/0.8.3/1.fc43/aarch64/$XWS_RPM"
 XWS_SHA256=0ddf1e8d5071d54d3edc407a5d9f855a784625c46b6ba7a74f8062f8ac7cf0ea
+# OpenCode (https://opencode.ai, MIT): the arm64 CLI from npm, the same
+# tarball the kw layer's opencode shim fetches on first use
+# (guest/base/rootfs/usr/lib/kw/shim), for the desktop data disk
+# (desktop-disk.sh). Bump OPENCODE_VERSION and OPENCODE_SHA256 together
+# (sha256sum of the tarball).
+OPENCODE_VERSION=2.4.6
+OPENCODE_URL="https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-$OPENCODE_VERSION.tgz"
+OPENCODE_SHA256=a891efcfda191b692f2456f295a7d8a5081562b83b6446c23d8725b1ab4da1f9

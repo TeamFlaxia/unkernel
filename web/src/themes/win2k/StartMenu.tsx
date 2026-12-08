@@ -29,8 +29,9 @@
 // click on an app opens its menu (Open, Add to or Remove from Quick Launch:
 // pins.ts); on a folder (Add to or Remove from Quick Launch). A press
 // outside closes it, as does the Start button.
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from "react";
-import { GROUPS } from "../../apps/index.ts";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from "react";
+import { groups } from "../../apps/index.ts";
+import { useInstalledGroups } from "../../installed.ts";
 import { isPageApp, type App, type Group } from "../../apps/types.ts";
 import { openAbout } from "../../components/About.tsx";
 import { installNote } from "../../components/Dock.tsx";
@@ -127,15 +128,16 @@ function Panels({ onRun }: { onRun: () => void }) {
 			run: () => void launch(a),
 		};
 	};
-	const groups = useMemo(() => GROUPS.filter((g) => g.apps.some((a) => !a.hidden)), []);
-	const all = useMemo(() => groups.flatMap((g) => g.apps.filter((a) => !a.hidden)), [groups]);
+	useInstalledGroups(); // the guest's list arrives after boot
+	const gs = groups().filter((g) => g.apps.some((a) => !a.hidden));
+	const all = gs.flatMap((g) => g.apps.filter((a) => !a.hidden));
 	const folder = (g: Group): Entry => ({
 		key: `g-${g.id}`, label: g.title, tip: g.desc, icon: <Glyph name="folder" size={16} />, pins: { group: g },
 		sub: () => g.apps.filter((a) => !a.hidden).map(appEntry),
 	});
 	const programs = (): Entry[] => {
-		const folders = groups.filter((g) => !g.inline).map(folder);
-		const inline = groups.filter((g) => g.inline).flatMap((g) => g.apps.filter((a) => !a.hidden).map(appEntry));
+		const folders = gs.filter((g) => !g.inline).map(folder);
+		const inline = gs.filter((g) => g.inline).flatMap((g) => g.apps.filter((a) => !a.hidden).map(appEntry));
 		return [...folders, ...(inline.length ? [sep("p-sep"), ...inline] : [])];
 	};
 	const place16 = (key: string, label: string, icon: ReactNode, go: () => void, tip?: string): Entry => ({ key, label, icon, tip, run: go });
@@ -155,7 +157,7 @@ function Panels({ onRun }: { onRun: () => void }) {
 	const q = query.trim().toLowerCase();
 	const results = (): Entry[] => {
 		if (!q) return [];
-		const title = new Map(GROUPS.map((g) => [g.id, g.title]));
+		const title = new Map(gs.map((g) => [g.id, g.title]));
 		return all.filter((a) => `${a.title} ${a.id} ${a.desc} ${title.get(a.group) ?? ""}`.toLowerCase().includes(q)).map(appEntry);
 	};
 	const ui = KW.ui;

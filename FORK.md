@@ -56,6 +56,17 @@ publishes the GitHub release. Nothing is published to npm.
   pnpm and a full `kernel/build.sh` + `guest/build.sh`; it runs in our CI /
   locally, not in the consumer.
 
+## Desktop data disk
+
+`guest/distro/debian/desktop-disk.sh` builds a kwdata data disk with Firefox,
+its GL stack and OpenCode installed in the Debian overlay upper, encoded as
+kwsparse (`vendor/build/distro/debian-desktop.kwsparse.gz`, about 334 MiB
+written). Import it in the page (Settings, data disk, import) or use it as the
+data disk template (the SDK's `DataDiskSpec.template`), so the base
+`debian.erofs` stays as it is. It needs the Debian image and the base bundle,
+and must be rebuilt when the image changes: the upper is tied to the image id
+the boot stamps into it.
+
 ## NextraOS
 
 Debian 13 aarch64 base; see `guest/distro/nextra`. Image `nextra.erofs`.
