@@ -40,7 +40,7 @@ jobs:
   sync:
     name: Merge upstream/main
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       BRANCH: sync/upstream
     steps:
@@ -163,6 +163,10 @@ jobs:
               -f title="[upstream-sync] pull request failed" -f body="$(cat /tmp/pr-issue.md)"
             exit 0
           fi
-          if [ -z "$(gh pr view "$number" --json autoMergeRequest --jq '.autoMergeRequest // empty')" ]; then
-            gh pr merge "$number" --auto --merge
+          # Auto-merge is a GraphQL mutation the Actions token is refused for,
+          # so wait for the checks and merge with the REST endpoint instead.
+          if gh pr checks "$number" --watch --fail-fast; then
+            gh pr merge "$number" --merge
+          else
+            echo "::warning::checks did not pass; leaving pull request #$number open"
           fi
