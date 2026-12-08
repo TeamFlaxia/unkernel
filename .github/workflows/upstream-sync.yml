@@ -12,10 +12,10 @@
 # not be used for these PRs).
 #
 # The GitHub Actions token cannot push commits that change workflow files
-# (GitHub requires the Workflows permission for that), and an upstream merge
-# usually does. Set a SYNC_TOKEN secret (a token with contents, pull
-# requests, issues and workflows write) to push the sync branch; without it
-# the run opens an issue instead.
+# (GitHub requires the Workflows permission for that). The merge therefore
+# keeps this fork's .github/workflows: upstream's workflow changes are not
+# taken automatically. Set a SYNC_TOKEN secret (contents, pull requests,
+# issues and workflows write) to take them too.
 name: Upstream sync
 
 on:
@@ -65,7 +65,7 @@ jobs:
             exit 0
           fi
           git switch -C "$BRANCH"
-          if ! git merge --no-ff -m "Merge upstream/main into main" upstream/main; then
+          if ! git merge --no-commit --no-ff upstream/main; then
             git diff --name-only --diff-filter=U > /tmp/conflicts.txt || true
             git merge --abort || true
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -97,6 +97,11 @@ jobs:
             fi
             exit 0
           fi
+          # Keep this fork's workflows: the Actions token cannot push
+          # workflow changes. The merge commit still records upstream as a
+          # parent, so the next merge keeps its common ancestor.
+          git restore --source=HEAD --staged --worktree -- .github/workflows
+          git commit -m "Merge upstream/main into main"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Push and open the pull request
