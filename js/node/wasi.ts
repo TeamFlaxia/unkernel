@@ -17,14 +17,15 @@ import type { WasiFromProgram, WasiProgramEndpoint } from "../core/wasi-program.
 
 export function spawnNodeWasi(): WasiProgramEndpoint {
 	const w = new Worker(new URL("./wasi-entry.ts", import.meta.url), { name: "unkernel-wasi" });
-	// A program never keeps the process alive: it belongs to the machine, whose end ends it.
-	w.unref();
 	return {
 		post: (msg, transfer) => w.postMessage(msg, transfer),
 		listen(h) {
 			w.on("message", (m: WasiFromProgram) => h.message(m));
 			w.on("error", h.error);
 			w.on("exit", () => h.exit());
+			// A program never keeps the process alive: it belongs to the machine, whose end ends it.
+			// After the "message" listener, which refs the worker again (Node 24, Bun).
+			w.unref();
 		},
 		terminate: () => void w.terminate(),
 		// Read on the worker's thread (an interrupt, also while it computes or waits); Node 24.6 and later.

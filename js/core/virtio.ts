@@ -115,7 +115,9 @@ export class Virtqueue {
 	}
 
 	#shared(): boolean {
-		return typeof SharedArrayBuffer !== "undefined" && this.#mem().buffer instanceof SharedArrayBuffer;
+		// Not `instanceof SharedArrayBuffer`: a page that is not cross-origin
+		// isolated hides that global, yet an SMP kernel's memory is shared (jit.ts, caps()).
+		return !(this.#mem().buffer instanceof ArrayBuffer);
 	}
 
 	/** avail->idx (the driver's), read with acquire semantics on a shared memory. */

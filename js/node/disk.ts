@@ -10,6 +10,26 @@ import { readKwsparse } from "../core/kwsparse.ts";
 /** Size rounded down to whole sectors (not `& ~511`: that is 32-bit and breaks at 2 GiB and above). */
 const sectors = (n: number) => Math.floor(n / 512) * 512;
 
+/** Fill a view from the file, returning the byte count if EOF comes first. */
+export function readAt(fd: number, view: Uint8Array, off: number): number {
+	let done = 0;
+	while (done < view.length) {
+		const n = fs.readSync(fd, view, done, view.length - done, off + done);
+		if (!n) break;
+		done += n;
+	}
+	return done;
+}
+
+function writeAt(fd: number, view: Uint8Array, off: number): void {
+	let done = 0;
+	while (done < view.length) {
+		const n = fs.writeSync(fd, view, done, view.length - done, off + done);
+		if (!n) throw new Error(`disk write made no progress at ${off + done}`);
+		done += n;
+	}
+}
+
 /** Size and modification time (ns) of an open file: changes when anything writes it. */
 function fileStamp(fd: number): string {
 	const st = fs.fstatSync(fd, { bigint: true });
@@ -50,7 +70,7 @@ export class FileDisk implements BlockDevice {
 		if (!readOnly) {
 			try {
 				const j = JSON.parse(fs.readFileSync(this.sidecar, "utf8")) as { uid?: unknown; gen?: unknown };
-				if (typeof j.uid === "string" && Number.isSafeInteger(j.gen)) {
+				if (typeof j?.uid === "string" && Number.isSafeInteger(j.gen)) {
 					this.uid = j.uid;
 					this.gen = j.gen as number;
 				}
@@ -63,10 +83,10 @@ export class FileDisk implements BlockDevice {
 		return `${this.path}.kwsnap`;
 	}
 
-	#writeSidecar(): void {
+	#writeSidecar(gen: number): void {
 		const fd = fs.openSync(this.sidecar, "w");
 		try {
-			fs.writeSync(fd, JSON.stringify({ uid: this.uid, gen: this.gen }) + "\n");
+			fs.writeFileSync(fd, JSON.stringify({ uid: this.uid, gen }) + "\n");
 			fs.fdatasyncSync(fd);
 		} finally {
 			fs.closeSync(fd);
@@ -84,7 +104,7 @@ export class FileDisk implements BlockDevice {
 		if (!this.readOnly) {
 			this.flush();
 			this.uid ??= randomBytes(16).toString("hex");
-			this.#writeSidecar();
+			this.#writeSidecar(this.gen);
 			this.#sealed = true;
 		}
 		return { state: this.snapshotState(), done: Promise.resolve() };
@@ -100,12 +120,8 @@ export class FileDisk implements BlockDevice {
 
 	read(off: number, views: Uint8Array[]): void {
 		for (const v of views) {
-			let done = 0;
-			while (done < v.length) {
-				const n = fs.readSync(this.fd, v, done, v.length - done, off + done);
-				if (n <= 0) { v.fill(0, done); break; }
-				done += n;
-			}
+			const done = readAt(this.fd, v, off);
+			if (done < v.length) v.fill(0, done);
 			off += v.length;
 		}
 	}
@@ -113,14 +129,12 @@ export class FileDisk implements BlockDevice {
 	write(off: number, views: Uint8Array[]): void {
 		if (this.#sealed) {
 			// A new generation, durable before the data it covers.
-			this.#sealed = false;
+			if (this.uid !== undefined) this.#writeSidecar(this.gen + 1);
 			this.gen++;
-			if (this.uid !== undefined) this.#writeSidecar();
+			this.#sealed = false;
 		}
 		for (const v of views) {
-			let done = 0;
-			while (done < v.length)
-				done += fs.writeSync(this.fd, v, done, v.length - done, off + done);
+			writeAt(this.fd, v, off);
 			off += v.length;
 		}
 	}
@@ -151,7 +165,7 @@ export class FileBase implements DiskBase {
 
 	read(off: number, len: number): Uint8Array {
 		const buf = new Uint8Array(len);
-		fs.readSync(this.fd, buf, 0, len, off);
+		readAt(this.fd, buf, off);
 		return buf;
 	}
 
@@ -179,15 +193,17 @@ export async function openDisk(spec: string, { snapshot = false, readOnly = fals
 
 /**
  * A distro image (a path, or an http(s) URL served with Range support,
- * prefetched as its distro header or `prefetch` says; a file ignores it) as
+ * prefetched as its distro header or `prefetch` says, its ranges checked as
+ * `ignoreValidator` says; a file ignores both) as
  * the read-only disk createKernel({ distro }) takes, for a caller that
  * needs the disk before booting (snapshotDiskMismatch(); the distro is the
  * snapshot's first disk). createKernel({ distro: path }) opens it the same way.
+ * `sha256` (the image's, hex) is the stamp a snapshot records (distro.ts).
  */
-export async function openDistroDisk(src: string, { prefetch, log }: { prefetch?: number | false; log?: (msg: string) => void } = {}): Promise<DistroDisk> {
-	const dev = /^https?:\/\//.test(src) ? new BaseDisk(await HttpBase.open(src, { strict: true, prefetch, log })) : new FileDisk(src, { readOnly: true });
+export async function openDistroDisk(src: string, { prefetch, ignoreValidator, log, sha256 }: { prefetch?: number | false; ignoreValidator?: boolean; log?: (msg: string) => void; sha256?: string } = {}): Promise<DistroDisk> {
+	const dev = /^https?:\/\//.test(src) ? new BaseDisk(await HttpBase.open(src, { strict: true, prefetch, ignoreValidator, log })) : new FileDisk(src, { readOnly: true });
 	try {
-		return await DistroDisk.open(dev, { name: src, log });
+		return await DistroDisk.open(dev, { name: src, log, sha256 });
 	} catch (e) {
 		if (dev instanceof FileDisk) dev.close();
 		throw e;
@@ -205,7 +221,7 @@ export async function createImageFromKwsparse(path: string, bytes: Uint8Array | 
 	const fd = fs.openSync(tmp, "wx");
 	try {
 		fs.ftruncateSync(fd, img.size);
-		img.indices.forEach((b, i) => fs.writeSync(fd, img.block(i), 0, img.blockSize, b * img.blockSize));
+		img.indices.forEach((b, i) => writeAt(fd, img.block(i), b * img.blockSize));
 		fs.fsyncSync(fd);
 		fs.closeSync(fd);
 	} catch (e) {

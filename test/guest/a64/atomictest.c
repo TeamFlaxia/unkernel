@@ -134,6 +134,8 @@ static void musl_patterns(void) {
 #define STLX(sfx, reg, p, v) ({ u32 _s; __asm__ volatile("stlxr" sfx " %w0, %" reg "2, [%1]" : "=&r"(_s) : "r"(p), "r"((u64)(v)) : "memory"); _s; })
 #define LDA(sfx, reg, p) ({ u64 _v; __asm__ volatile("ldar" sfx " %" reg "0, [%1]" : "=&r"(_v) : "r"(p) : "memory"); _v; })
 #define STL(sfx, reg, p, v) __asm__ volatile("stlr" sfx " %" reg "1, [%0]" : : "r"(p), "r"((u64)(v)) : "memory")
+/* LDAPR (FEAT_LRCPC), which kwemu runs as LDAR without advertising it */
+#define LDAP(sfx, reg, p) ({ u64 _v; __asm__ volatile(".arch_extension rcpc\n\tldapr" sfx " %" reg "0, [%1]" : "=&r"(_v) : "r"(p) : "memory"); _v; })
 
 static u64 mem[8] __attribute__((aligned(64)));
 
@@ -187,6 +189,13 @@ static void sizes(void) {
     printf("ldar                             %llx %llx %llx %llx\n", (unsigned long long)a0, (unsigned long long)a1,
            (unsigned long long)a2, (unsigned long long)a3);
     SHOW("stlr", mem[7]);
+    /* LDAPR, LDAPRB, LDAPRH: zero-extended like LDAR; an X load from SP */
+    u64 p0 = LDAP("b", "w", b + 51), p1 = LDAP("h", "w", b + 54), p2 = LDAP("", "w", b + 60), p3 = LDAP("", "x", &mem[6]);
+    u64 p4;
+    __asm__ volatile(".arch_extension rcpc\n\tsub sp, sp, #16\n\tstr %1, [sp]\n\tldapr %0, [sp]\n\tadd sp, sp, #16"
+                     : "=&r"(p4) : "r"(0xfedcba9876543210ull) : "memory");
+    printf("ldapr                            %llx %llx %llx %llx %llx\n", (unsigned long long)p0, (unsigned long long)p1,
+           (unsigned long long)p2, (unsigned long long)p3, (unsigned long long)p4);
 }
 
 /* ---- pairs ---------------------------------------------------------------------- */

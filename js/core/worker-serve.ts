@@ -429,6 +429,8 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 		if (spec.soundIn) soundIn = soundInSource(spec.soundIn, post);
 		if (spec.camera) camera = cameraSource(spec.camera, post);
 		if (spec.shared) shared = new SharedServer(spec.shared, post, (msg) => post({ t: "log", msg }));
+		const restore = spec.restore && receivedSnapshot(spec.restore);
+		spec.restore = undefined;
 		try {
 			vm = await createKernelOn({
 				defaultKernel: () => { throw new BootError("boot", "the worker was not told where the kernel is"); },
@@ -453,11 +455,12 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 				memoryFallbackMiB: spec.memoryFallbackMiB,
 				memory64: spec.memory64,
 				jit: spec.jit,
+				aslr: spec.aslr,
 				cpus: spec.cpus,
 				consoleRing: spec.console,
 				flushOutput: flush,
 				consoleSize: spec.consoleSize,
-				restore: spec.restore && receivedSnapshot(spec.restore),
+				restore,
 				profile: spec.profile,
 				// The owner sends the size its display function returns; the kernel asks at the first open.
 				display: typeof displaySize === "object" ? () => displaySize as DisplaySize : displaySize,
@@ -489,6 +492,10 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 			post({ t: "boot-error", stage, message: stage === "support" ? `in the kernel worker: ${message}` : message });
 			return;
 		}
+		// The kernel's memory holds the snapshot now: the copy goes, so a restored tab does not keep
+		// the machine's memory twice. Not after a failed boot (the owner ends this worker then): a boot
+		// aborted while the kernel instantiated still loads the snapshot (Kernel.boot()).
+		if (restore) restore.memory = new Uint8Array(0);
 		instance = vm;
 		const shmDev = vm.kernel.shm;
 		if (spec.shm) {
@@ -619,6 +626,7 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 				break;
 			}
 			if (snapshots.has(id)) break;
+			const { kernel } = instance;
 			// With commit: the snapshot goes to the owner (memory transferred) while the
 			// kernel waits at its consistent point, and the owner's verdict ends the wait.
 			const commit = msg.commit ? (snap: KernelSnapshot, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
@@ -628,7 +636,9 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 					reject(signal.reason as Error);
 				}, { once: true });
 				try {
-					post({ t: "snapshot-held", id, snapshot: sentSnapshot(snap), vsockIn }, snapshotTransfer(snap.memory));
+					// Counted as of the snapshot point: the device's queue was empty there (VsockDevice.blocker()),
+					// so what it holds now came while the kernel waited for its disks, after its state was saved.
+					post({ t: "snapshot-held", id, snapshot: sentSnapshot(snap), vsockIn: vsockIn - kernel.vsock.queued }, snapshotTransfer(snap.memory));
 				} catch (e) {
 					commits.delete(id);
 					reject(new Error(`the snapshot could not be posted: ${(e as Error)?.message ?? e}`));

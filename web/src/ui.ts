@@ -15,6 +15,7 @@ import { initStore, isRunning, isUp, phase, type Ask, type PadLayout, type Check
 import { openSection, showSystem } from "./sysapps.ts";
 import { capitalize, fmtMiB, fmtT } from "./format.ts";
 import { exitPending, initialView, rebootTailscale, savedExitNode } from "./tailscale.ts";
+import { desktop } from "./wm.ts";
 
 export type { CheckResult, State } from "./store.ts";
 export type StageState = "pending" | "active" | "done" | "fail" | "skip";
@@ -186,6 +187,9 @@ export function createUi(cfg: Config) {
 		options,
 		tailscale: initialView(cfg),
 	} satisfies UiState);
+	// The prefix is armed in the desktop's shortcuts (keys.ts); the chrome reads it here (prefix).
+	const armed$ = desktop.shortcuts.armed$;
+	armed$.subscribe(() => { const on = armed$.get().armed; if ($.get().prefix !== on) $.set({ prefix: on }); });
 
 	const lightScheme = matchMedia("(prefers-color-scheme: light)");
 	const showTermTheme = () => {
@@ -374,7 +378,8 @@ export function createUi(cfg: Config) {
 			return e;
 		},
 
-		setPrefix(on: boolean) { if ($.get().prefix !== on) $.set({ prefix: on }); },
+		/** Arm the shortcut prefix, or disarm it (the desktop's shortcuts: keys.ts); the store's prefix follows. */
+		setPrefix(on: boolean) { desktop.shortcuts.arm(on); },
 		/** Reboot from a shortcut or the top bar's Control Center: one key away from a running session, so ask first. */
 		async confirmReboot() {
 			if (isUp($.get()) &&

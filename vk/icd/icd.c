@@ -4,6 +4,7 @@
 // queue, memory, fences and command recording are guest-side; every other
 // object is created on the host by a message (vk/PROTOCOL.md).
 #include "kwvk.h"
+#include "spirv.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -1444,111 +1445,16 @@ static API VkResult CALL kw_vkCreateSampler(VkDevice dh, const VkSamplerCreateIn
 }
 DESTROY_FN(Sampler, VkSampler)
 
-/* (set << 16 | binding) of the storage buffers and storage texel buffers
- * (imageBuffer) a SPIR-V module may write: not NonWritable (on the variable
- * or on every member of its block). Only those are marked GPU-written at a
- * draw or dispatch. -1 when unsure. */
-static int spirv_writable(const uint32_t *w, size_t nw, uint32_t *out, int cap)
-{
-	if (nw < 5 || w[0] != 0x07230203)
-		return -1;
-	uint32_t bound = w[3];
-	if (bound > (1u << 22))
-		return -1;
-	uint8_t *nonwr = calloc(bound, 1);   /* var or struct: NonWritable seen */
-	uint16_t *mnw = calloc(bound, 2);    /* struct: members decorated NonWritable */
-	uint16_t *mcount = calloc(bound, 2); /* struct: member count */
-	uint8_t *bufblock = calloc(bound, 1);
-	uint8_t *imgbuf = calloc(bound, 1); /* OpTypeImage Dim Buffer, not known sampled */
-	uint32_t *set = calloc(bound, 4), *bind = calloc(bound, 4), *ptr = calloc(bound, 4), *inner = calloc(bound, 4);
-	uint8_t *hasset = calloc(bound, 1), *hasbind = calloc(bound, 1);
-	uint32_t *vars = calloc(bound, 4), *varsc = calloc(bound, 4), *ptrsc = calloc(bound, 4);
-	int n = 0, nvars = 0, bad = !nonwr || !mnw || !mcount || !bufblock || !set || !bind || !ptr || !inner || !hasset || !hasbind || !vars || !varsc || !ptrsc || !imgbuf;
-	for (size_t i = 5; !bad && i < nw;) {
-		uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
-		if (!len || i + len > nw) {
-			bad = 1;
-			break;
-		}
-		const uint32_t *a = w + i + 1;
-#define ID(x) ((x) < bound)
-		if (op == 71 && len >= 3 && ID(a[0])) { /* OpDecorate */
-			if (a[1] == 24)
-				nonwr[a[0]] = 1;
-			else if (a[1] == 3)
-				bufblock[a[0]] = 1;
-			else if (a[1] == 34 && len >= 4)
-				set[a[0]] = a[2], hasset[a[0]] = 1;
-			else if (a[1] == 33 && len >= 4)
-				bind[a[0]] = a[2], hasbind[a[0]] = 1;
-		} else if (op == 72 && len >= 4 && ID(a[0]) && a[2] == 24) { /* OpMemberDecorate NonWritable */
-			mnw[a[0]]++;
-		} else if (op == 25 && len >= 9 && ID(a[0])) { /* OpTypeImage: Dim Buffer, Sampled 0 or 2 */
-			imgbuf[a[0]] = a[2] == 5 && a[6] != 1;
-		} else if (op == 30 && len >= 2 && ID(a[0])) { /* OpTypeStruct */
-			mcount[a[0]] = (uint16_t)(len - 2);
-		} else if ((op == 28 || op == 29) && len >= 3 && ID(a[0]) && ID(a[1])) { /* OpTypeArray/RuntimeArray */
-			inner[a[0]] = a[1];
-		} else if (op == 32 && len >= 4 && ID(a[0]) && ID(a[2])) { /* OpTypePointer */
-			ptr[a[0]] = a[2];
-			ptrsc[a[0]] = a[1];
-		} else if (op == 59 && len >= 4 && ID(a[0]) && ID(a[1])) { /* OpVariable */
-			vars[nvars] = a[1];
-			varsc[nvars++] = a[0];
-		}
-		i += len;
-	}
-	for (int k = 0; !bad && k < nvars; k++) {
-		uint32_t v = vars[k], pt = varsc[k], sc = ptrsc[pt], ty = ptr[pt];
-		if (inner[ty])
-			ty = inner[ty];
-		if (sc != 12 && !(sc == 2 && bufblock[ty]) && !(sc == 0 && imgbuf[ty]))
-			continue; /* not a storage buffer or storage texel buffer */
-		if (nonwr[v] || (mcount[ty] && mnw[ty] >= mcount[ty]))
-			continue; /* read-only */
-		if (!hasset[v] || !hasbind[v] || n >= cap) {
-			bad = 1;
-			break;
-		}
-		out[n++] = set[v] << 16 | (bind[v] & 0xffff);
-	}
-#undef ID
-	free(nonwr), free(mnw), free(mcount), free(bufblock), free(imgbuf), free(set), free(bind), free(ptr), free(inner);
-	free(hasset), free(hasbind), free(vars), free(varsc), free(ptrsc);
-	return bad ? -1 : n;
-}
-
-/* does the module decorate anything BuiltIn BaseVertex (4424), BaseInstance
- * (4425) or DrawIndex (4426)? WGSL has none: the translator reads 0 */
-static int spirv_base(const uint32_t *w, size_t nw)
-{
-	if (nw < 5 || w[0] != 0x07230203)
-		return 0;
-	for (size_t i = 5; i < nw;) {
-		uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
-		if (!len || i + len > nw)
-			return 0;
-		if (op == 71 && len >= 4 && w[i + 2] == 11 && w[i + 3] >= 4424 && w[i + 3] <= 4426)
-			return 1;
-		if (op == 72 && len >= 5 && w[i + 3] == 11 && w[i + 4] >= 4424 && w[i + 4] <= 4426)
-			return 1;
-		if (op == 54) /* OpFunction: past the annotations */
-			return 0;
-		i += len;
-	}
-	return 0;
-}
-
 static API VkResult CALL kw_vkCreateShaderModule(VkDevice dh, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out)
 {
 	(void)a;
 	struct kw_device *d = DEV(dh);
 	uint32_t tmp[64];
-	int nw = spirv_writable(ci->pCode, ci->codeSize / 4, tmp, 64);
+	int nw = kw_spirv_writable(ci->pCode, ci->codeSize / 4, tmp, 64);
 	struct kw_shader *o = calloc(1, sizeof *o + (nw > 0 ? nw : 0) * sizeof(uint32_t));
 	o->id = link_id(d->link);
 	o->nw = nw;
-	o->base = spirv_base(ci->pCode, ci->codeSize / 4);
+	o->base = kw_spirv_base(ci->pCode, ci->codeSize / 4);
 	if (nw > 0)
 		memcpy(o->w, tmp, nw * sizeof(uint32_t));
 	struct jb j = {0};

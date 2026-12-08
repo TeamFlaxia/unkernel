@@ -13,7 +13,7 @@
 //! Load/store exclusive and ordered (LDXR, STXR, LDAXR, STLXR, LDXP, STXP,
 //! LDAXP, STLXP, LDAR, STLR and the B/H forms) are excl.zig; the LSE
 //! atomics (LDADD and the other atomic memory operations, SWP; CAS and
-//! CASP through excl.zig) are lse.zig. ILLEGAL: LDAPR/RCpc, MTE tag
+//! CASP through excl.zig) are lse.zig. ILLEGAL: LDAPUR (FEAT_LRCPC2), MTE tag
 //! loads/stores, LDRAA/LDRAB, LDLAR/STLLR.
 
 const std = @import("std");

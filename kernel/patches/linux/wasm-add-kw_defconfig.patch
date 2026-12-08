@@ -33,9 +33,9 @@ calls.
 
 Signed-off-by: Pooya Parsa <pooya@pi0.io>
 ---
- arch/wasm/configs/kw_defconfig  | 270 ++++++++++++++++++++++++++++++++
- arch/wasm/configs/kw_smp.config |  32 ++++
- 2 files changed, 302 insertions(+)
+ arch/wasm/configs/kw_defconfig  | 280 ++++++++++++++++++++++++++++++++
+ arch/wasm/configs/kw_smp.config |  47 ++++++
+ 2 files changed, 327 insertions(+)
  create mode 100644 arch/wasm/configs/kw_defconfig
  create mode 100644 arch/wasm/configs/kw_smp.config
 
@@ -43,7 +43,7 @@ diff --git a/arch/wasm/configs/kw_defconfig b/arch/wasm/configs/kw_defconfig
 new file mode 100644
 --- /dev/null
 +++ b/arch/wasm/configs/kw_defconfig
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,280 @@
 +# unkernel: wasm64 kernel, emulated arm64 user mode (kwemu)
 +# CONFIG_LOCALVERSION_AUTO is not set
 +CONFIG_DEFAULT_HOSTNAME="unkernel"
@@ -90,6 +90,10 @@ new file mode 100644
 +# CONFIG_MODULES is not set
 +CONFIG_SECCOMP=y
 +CONFIG_SECCOMP_FILTER=y
++# Landlock (with the LSM framework): sandbox runtimes that confine their own
++# workloads need it, such as OpenShell's openshell-sandbox (ABI 3 or later)
++CONFIG_SECURITY=y
++CONFIG_SECURITY_LANDLOCK=y
 +CONFIG_BINFMT_ELF=y
 +CONFIG_BINFMT_SCRIPT=y
 +CONFIG_BINFMT_MISC=y
@@ -184,14 +188,16 @@ new file mode 100644
 +CONFIG_KWSHM=y
 +# /dev/udmabuf: dma-bufs from memfds (lavapipe exports its images so)
 +CONFIG_UDMABUF=y
-+# kwsnd: ALSA playback when the host has audio, plus OSS /dev/dsp for SDL 1.2
++# kwsnd: ALSA playback when the host has audio, plus OSS /dev/dsp for SDL 1.2,
++# and the PCM timer, which alsa-lib's dmix waits on: with it programs share
++# the card without a sound server
 +CONFIG_SOUND=y
 +CONFIG_SND=y
 +CONFIG_SND_OSSEMUL=y
 +# CONFIG_SND_MIXER_OSS is not set
 +CONFIG_SND_PCM_OSS=y
 +# CONFIG_SND_PCM_OSS_PLUGINS is not set
-+# CONFIG_SND_PCM_TIMER is not set
++CONFIG_SND_PCM_TIMER=y
 +# CONFIG_SND_PROC_FS is not set
 +# CONFIG_SND_CTL_FAST_LOOKUP is not set
 +CONFIG_SND_KWSND=y
@@ -246,6 +252,10 @@ new file mode 100644
 +CONFIG_EXT4_FS=y
 +CONFIG_EXT4_FS_POSIX_ACL=y
 +CONFIG_EXT4_FS_SECURITY=y
++# fs-verity on ext4: read-only files whose contents are checked against a
++# Merkle tree on every read; such files (composefs's object stores, Android)
++# do not open without it
++CONFIG_FS_VERITY=y
 +CONFIG_FANOTIFY=y
 +CONFIG_AUTOFS_FS=y
 +CONFIG_OVERLAY_FS=y
@@ -318,7 +328,7 @@ diff --git a/arch/wasm/configs/kw_smp.config b/arch/wasm/configs/kw_smp.config
 new file mode 100644
 --- /dev/null
 +++ b/arch/wasm/configs/kw_smp.config
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,47 @@
 +# unkernel SMP build: merged over kw_defconfig (make kw_defconfig kw_smp.config).
 +# One wasm instance per CPU on a shared memory; see arch/wasm/Kconfig, SMP.
 +CONFIG_SMP=y
@@ -351,3 +361,18 @@ new file mode 100644
 +CONFIG_NFT_MASQ=y
 +CONFIG_NF_CONNTRACK_PROCFS=y
 +CONFIG_VXLAN=y
++
++# A host firewall: what ufw's stock rules ask of iptables-nft beyond the
++# above. It turns -m limit into nft's limit (without it the rule set does
++# not load: ufw rate-limits what it logs), and the rules log through the
++# LOG target
++CONFIG_NFT_LIMIT=y
++CONFIG_NETFILTER_XT_TARGET_LOG=y
++
++# 256 KiB pageblocks, not 4 MiB: alloc_contig_pages() (percpu-km's SMP
++# chunks) checks whole pageblocks, and smaller ones keep unmovable pages
++# grouped when the page cache fills RAM
++CONFIG_PAGE_BLOCK_MAX_ORDER=6
++# mm/Kconfig turns this on for percpu-km's SMP chunks; listed so that the
++# build fails if it ever goes off
++CONFIG_CONTIG_ALLOC=y

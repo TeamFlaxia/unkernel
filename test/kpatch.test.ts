@@ -11,6 +11,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { applyKernelPatch, kernelPatchInfo, smpKernelFromBundle } from "../js/core/kpatch.ts";
+import { applyRemap, walkBody } from "../js/core/kremap.ts";
 // @ts-expect-error: a build tool in plain JavaScript, without types
 import { makePatch } from "../kernel/tools/kwdiff.mjs";
 // @ts-expect-error: a build tool in plain JavaScript, without types
@@ -25,6 +26,25 @@ function rand(n: number, seed: number): Uint8Array {
 	}
 	return out;
 }
+
+test("walking immediates: data bounds are half-open and leave index reporting intact", () => {
+	const body = Uint8Array.of(
+		0,                   // No locals.
+		0x41, 9, 0x1a,       // i32.const 9; drop.
+		0x42, 10, 0x1a,      // i64.const 10; drop.
+		0x41, 20, 0x1a,      // i32.const 20; drop.
+		0x28, 0, 19,        // i32.load align=0 offset=19.
+		0x10, 3,            // call 3.
+		0x0b,
+	);
+	const collect = (bounds?: readonly [number, number]) => {
+		const out: [string, number | bigint][] = [];
+		walkBody(body, 0, body.length, (kind, value) => out.push([kind, value]), bounds);
+		return out;
+	};
+	assert.deepEqual(collect(), [["const32", 9], ["const64", 10], ["const32", 20], ["offset", 19], ["func", 3]]);
+	assert.deepEqual(collect([10, 20]), [["const64", 10], ["offset", 19], ["func", 3]]);
+});
 
 test("byte patch: edits, inserts, deletes and moved blocks round-trip", async () => {
 	const base = rand(200_000, 7);
@@ -45,14 +65,53 @@ test("byte patch: edits, inserts, deletes and moved blocks round-trip", async ()
 	await assert.rejects(applyKernelPatch(wrong, patch), /not the one/);
 });
 
+test("byte patch: zero and literal runs cross control boundaries", async () => {
+	const base = Uint8Array.of(10, 20, 30, 40, 50, 60, 70, 80);
+	const patch = Uint8Array.of(
+		0x4b, 0x57, 0x50, 0x31, 0, 8, 9, ...new Uint8Array(64),
+		3,               // Three controls, each [add, copy, zigzag seek].
+		2, 1, 2,         // Read base[0..2), insert 99, then skip base[2].
+		3, 1, 0,         // Read base[3..6) and insert 98.
+		2, 0, 0,         // Read base[6..8).
+		3, 3, 1, 2, 3,   // Three zeros, then three literals.
+		1, 0,            // A trailing zero.
+		99, 98,
+	);
+	assert.deepEqual(await applyKernelPatch(base, patch, { verify: false }),
+		Uint8Array.of(10, 20, 99, 40, 51, 62, 98, 73, 80));
+	const overrun = patch.slice();
+	overrun[overrun.length - 4] = 2; // Two trailing zeros where only one fits.
+	await assert.rejects(applyKernelPatch(base, overrun, { verify: false }), /corrupt difference bytes/);
+	await assert.rejects(applyKernelPatch(base, patch.subarray(0, -1), { verify: false }), /truncated/);
+	await assert.rejects(applyKernelPatch(base, Uint8Array.of(...patch, 0), { verify: false }), /padded/);
+});
+
+const uleb = (n: number) => { const o: number[] = []; do { let b = n & 0x7f; n = Math.floor(n / 128); if (n) b |= 0x80; o.push(b); } while (n); return o; };
+
 /** A custom section (id 0): name, then payload. */
 function custom(name: string, payload: Uint8Array): Uint8Array {
-	const uleb = (n: number) => { const o: number[] = []; do { let b = n & 0x7f; n = Math.floor(n / 128); if (n) b |= 0x80; o.push(b); } while (n); return o; };
 	const nm = new TextEncoder().encode(name);
 	const body = [...uleb(nm.length), ...nm, ...payload];
 	return Uint8Array.from([0, ...uleb(body.length), ...body]);
 }
 const cat = (...p: Uint8Array[]) => new Uint8Array(Buffer.concat(p));
+
+test("remapping adjusts the section and function length fields in both directions", () => {
+	const header = Uint8Array.of(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0);
+	const tail = custom("tail", Uint8Array.of(1, 2, 3));
+	const wasm = (padding: number, callee: number) => {
+		const body = Uint8Array.of(0, 0x10, ...uleb(callee), ...new Uint8Array(padding).fill(0x01), 0x0b);
+		const code = Uint8Array.of(1, ...uleb(body.length), ...body);
+		return cat(header, Uint8Array.of(10, ...uleb(code.length)), code, tail);
+	};
+	const maps = { globals: new Int32Array(0), types: new Int32Array(0), data: new Float64Array(0) };
+	// Cross 127 in the section payload first, then in the function body.
+	for (const padding of [121, 123]) {
+		const short = wasm(padding, 0), long = wasm(padding, 128);
+		assert.deepEqual(applyRemap(short, { ...maps, funcs: Int32Array.of(128) }), long);
+		assert.deepEqual(applyRemap(long, { ...maps, funcs: new Int32Array(129) }), short);
+	}
+});
 
 test("a bundle whose patch does not match its kernel: smpKernelFromBundle and loadKernelModule({ smp }) refuse it", async () => {
 	// A module (only custom sections, which are part of the kernel unless they are unkernel.*) and a patch to another.

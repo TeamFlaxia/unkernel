@@ -46,7 +46,7 @@ function Lines() {
 	const g = !st.waiting && !st.idle ? st.guest : null;
 	const why = st.idle ? `not sampled: ${st.idle}` : "waiting for the guest";
 	const points = st.points;
-	const cpu = g?.derived.cpu ?? null, load = g?.raw.load;
+	const cpu = g?.derived.cpu ?? null, load = g?.raw.load, wasi = g?.derived.wasi;
 	const m = g?.raw.mem, used = m ? m.total - m.available : 0, mem = m && m.total > 0 ? used / m.total : null;
 	const du = diskUse(st, disk), full = du ? du.used / du.size : null;
 	const rx = g?.derived.rx ?? null, tx = g?.derived.tx ?? null;
@@ -54,7 +54,7 @@ function Lines() {
 	const vk = st.vk?.state === "ready" || st.vk?.state === "lost" ? st.vk : null, vs = vk && vkSeries(points), vv = vs && latest(points, vs.get);
 	return (
 		<div className="flex min-h-0 flex-col gap-2.5 overflow-hidden pr-3.5 pb-1">
-			<Line label="CPU" value={cpu != null ? fmtPct(cpu) : "–"} cls={tone(cpu)} title={load ? `CPU · load ${load.one.toFixed(2)}` : `CPU: ${why}`}
+			<Line label="CPU" value={cpu != null ? fmtPct(cpu) : "–"} cls={tone(cpu)} title={load ? `CPU · load ${load.one.toFixed(2)}${wasi ? ` · WASI programs ${fmtPct(wasi)} of one CPU` : ""}` : `CPU: ${why}`}
 				points={points} max={1} fmt={fmtPct} series={[{ get: (p) => p.cpu, label: "busy", color: LINE, area: true }]} />
 			<Line label="Memory" value={mem != null ? fmtPct(mem) : "–"} cls={tone(mem)} title={m ? `Memory: ${fmtBytes(used)} of ${fmtBytes(m.total)}` : `Memory: ${why}`}
 				points={points} max={m?.total} fmt={fmtBytes} series={[{ get: (p) => p.mem, label: "in use", color: LINE, area: true }]} />

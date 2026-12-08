@@ -21,7 +21,7 @@ import type { Evdev, InputState } from "./input.ts";
 import type { SoundInOption, SoundOption, SoundState } from "./sound.ts";
 import { cameraSourceCodecs, createCameraFrames, type CameraFormat, type CameraFrameStore, type CameraOption } from "./camera.ts";
 import { createChunkRing } from "./camera-chunks.ts";
-import { VsockHost, type VsockStats } from "./vsock.ts";
+import { VSOCK_HEADER_SIZE, VsockHost, type VsockStats } from "./vsock.ts";
 import { ShmClient, ShmError, ShmInPlace, type ShmCall, type ShmCallResult, type ShmLocal } from "./shm.ts";
 import { SerialHost, serialPorts, type SerialOption } from "./serial.ts";
 import { BluetoothHost, type BluetoothOption } from "./bluetooth.ts";
@@ -53,6 +53,8 @@ const STOP_GRACE_MS = 12000;
 const SPEC_HINT = 'pass a spec instead: { kind: "file", path } on Node, { kind: "data", template: "bundled" } or { kind: "http", url } in browsers';
 const NET_HINT = 'pass a spec instead: { kind: "net", backend: { kind: "direct" } } on Node, or { kind: "net", backend: { kind: "wisp", servers } }';
 const STATS_INTERVAL_MS = 500;
+/** Packets for the guest whose connection a snapshot's commit can tell (more on the way than this fails it). */
+const VSOCK_SENT_RING = 8192;
 
 /** Throws (BootError "support") if worker mode cannot run with these options on this platform. */
 export function checkWorkerOptions(platform: Platform, opts: CreateKernelOptions): void {
@@ -246,8 +248,10 @@ export class WorkerKernel implements KernelHandle {
 	#encoder: TextEncoder | undefined;
 	#vsock: VsockHost | undefined;
 	#vsockOut: Uint8Array[] = [];
-	/** Packets sent to the guest (vsockIn of "snapshot-held" counts those the worker had delivered). */
+	/** Packets sent to the guest (vsockIn of "snapshot-held" counts those the kernel had taken at the snapshot point). */
 	#vsockSent = 0;
+	/** The connections of the latest VSOCK_SENT_RING packets sent: guest port, host port (#commitHeld()). */
+	#vsockSentPorts = new Uint32Array(2 * VSOCK_SENT_RING);
 	/** createKernel's mounts that a restore did not serve again (restoreMounts()). */
 	#mountsLeft: ReturnType<typeof parseMounts> | undefined;
 	#mounts: MountTable;
@@ -283,6 +287,10 @@ export class WorkerKernel implements KernelHandle {
 		resolve: (s: KernelSnapshot) => void; reject: (e: Error) => void;
 		commit?: SnapshotOptions["commit"]; hold?: SnapshotOptions["hold"];
 		held?: KernelSnapshot; abort?: AbortController; committed?: boolean; holding?: AbortController; decided?: boolean;
+		/** The commit and hold are the snapshot's own, made for host file systems (snapshot()). */
+		own?: boolean;
+		/** Why #commitHeld() could not save the host file systems. */
+		busy?: string;
 	}>();
 
 	/** @internal Use createKernel({ worker: true }). */
@@ -334,6 +342,11 @@ export class WorkerKernel implements KernelHandle {
 			};
 			this.#vsock = new VsockHost({
 				send: (pkt) => {
+					// The header's dst_port (the guest's) and src_port (ours).
+					const dv = new DataView(pkt.buffer, pkt.byteOffset, VSOCK_HEADER_SIZE);
+					const at = (this.#vsockSent % VSOCK_SENT_RING) * 2;
+					this.#vsockSentPorts[at] = dv.getUint32(20, true);
+					this.#vsockSentPorts[at + 1] = dv.getUint32(16, true);
 					this.#vsockSent++;
 					if (this.#vsockOut.push(pkt) === 1) queueMicrotask(flush);
 				},
@@ -587,7 +600,9 @@ export class WorkerKernel implements KernelHandle {
 				break;
 			}
 			w.abort?.abort(new Error(m.error));
-			w.reject(m.commitFailed ? new SnapshotCommitError(m.error, { timedOut: m.timedOut }) : new Error(m.error));
+			const e = m.commitFailed ? new SnapshotCommitError(m.error, { timedOut: m.timedOut }) : new Error(m.error);
+			// The host file systems were busy for a snapshot without the caller's commit: a busy snapshot point, as inline.
+			w.reject(m.commitFailed && w.own && w.busy ? new Error(`snapshot: host file systems: ${w.busy}`, { cause: e }) : e);
 			break;
 		}
 		case "profile-result":
@@ -1051,20 +1066,36 @@ export class WorkerKernel implements KernelHandle {
 	 * Save the machine, as KernelInstance.snapshot(): the worker takes the
 	 * snapshot and transfers it here (its memory is not copied again).
 	 * Resume it with createKernel({ restore }), in worker mode or inline.
-	 * Host file systems are kept only with `commit`, while the kernel waits
-	 * at its consistent point (#commitHeld()); otherwise it rejects while
-	 * they are mounted.
+	 * Host file systems are saved here, while the kernel waits at its
+	 * consistent point (#commitHeld()), so a snapshot with one mounted and
+	 * no `commit` of the caller's goes the way of `commit` (`own`): its own
+	 * commit keeps the snapshot, and its own hold stops the kernel (`stop`)
+	 * or lets it go on. The kernel waits there until its disks are durable
+	 * and the mounts are saved, not just for the copy (the guest's clocks
+	 * advance by the wait). A request in flight rejects it with a plain
+	 * Error (try again), as a busy snapshot point inline; a disk that fails
+	 * or is not durable within `commitTimeoutMs` rejects it with a
+	 * SnapshotCommitError, the kernel going on.
 	 */
 	snapshot(opts: SnapshotOptions = {}): Promise<KernelSnapshot> {
 		if (this.#result) return Promise.reject(new Error(`snapshot: the kernel has exited (${this.#result.reason})`));
-		const { commit, hold } = opts;
-		const why = this.#mounts.snapshotBlocker(!!commit);
+		let { commit, hold } = opts;
+		const why = this.#mounts.snapshotBlocker();
 		if (why) return Promise.reject(new Error(`snapshot: ${why}`));
 		if (commit !== undefined && typeof commit !== "function") return Promise.reject(new TypeError("snapshot: commit must be a function"));
 		if (hold !== undefined && (typeof hold !== "function" || !commit)) return Promise.reject(new TypeError("snapshot: hold must be a function, and needs commit"));
+		const own = !commit && this.#mounts.mounts.size > 0;
+		if (own) {
+			const { stop } = opts;
+			// #commitHeld() keeps the snapshot (`held`), which snapshot-result resolves with.
+			commit = () => {};
+			hold = () => (stop ? "stop" : "continue");
+			// No cache drop unless asked for or stopping, as a snapshot without commit.
+			opts = { ...opts, dropCaches: opts.dropCaches ?? !!stop };
+		}
 		const id = this.#nextSync++;
 		return new Promise((resolve, reject) => {
-			this.#snapshots.set(id, { resolve, reject, commit, hold });
+			this.#snapshots.set(id, { resolve, reject, commit, hold, own });
 			const drop = opts.dropCaches === undefined ? {} : { dropCaches: opts.dropCaches };
 			this.#endpoint.post(commit ? { t: "snapshot", id, commit: true, commitTimeoutMs: opts.commitTimeoutMs, ...(hold ? { hold: true } : {}), ...drop } : { t: "snapshot", id, stop: opts.stop, ...drop });
 		});
@@ -1079,20 +1110,34 @@ export class WorkerKernel implements KernelHandle {
 	 * Host file systems are saved here, as VsockDevice.saveState() does inline:
 	 * their 9p servers run on this thread. The guest's side is at the
 	 * consistent point; this side is too unless a request is unanswered
-	 * (snapshotBusy()) or packets for the guest are still on the way to the
-	 * worker (vsockIn: those it had delivered). Then the commit fails and the
-	 * kernel goes on, as with a busy snapshot point inline.
+	 * (snapshotBusy()) or a packet for the guest on a mount's connection had
+	 * not reached the kernel at the snapshot point (vsockIn: those it had
+	 * taken; packets on other connections do not matter, since a restore
+	 * resets those). Then the commit fails and the kernel goes on, as with a
+	 * busy snapshot point inline.
 	 */
 	#commitHeld(id: number, snap: KernelSnapshot, vsockIn: number): void {
 		const w = this.#snapshots.get(id);
 		if (!w?.commit) return;
 		if (this.#mounts.mounts.size) {
-			const busy = vsockIn !== this.#vsockSent ? `${this.#vsockSent - vsockIn} vsock packets are on the way to the guest` : this.#mounts.snapshotBusy();
+			let busy = this.#mounts.snapshotBusy();
+			const mounts = busy ? undefined : this.#mounts.save();
+			const late = this.#vsockSent - vsockIn;
+			if (!busy && late > VSOCK_SENT_RING) busy = `${late} vsock packets are on the way to the guest`;
+			else if (!busy && late && mounts) {
+				const keep = new Set(mounts.mounts.map((m) => `${m.export.conn.remotePort}:${m.export.conn.localPort}`));
+				let n = 0;
+				for (let i = vsockIn; i < this.#vsockSent; i++) {
+					const at = (i % VSOCK_SENT_RING) * 2;
+					if (keep.has(`${this.#vsockSentPorts[at]}:${this.#vsockSentPorts[at + 1]}`)) n++;
+				}
+				if (n) busy = `${n} vsock packet${n === 1 ? " is" : "s are"} on the way to the guest`;
+			}
 			if (busy) {
+				w.busy = busy;
 				if (!this.#result) this.#endpoint.post({ t: "snapshot-commit", id, ok: false, error: `host file systems: ${busy}` });
 				return;
 			}
-			const mounts = this.#mounts.save();
 			if (mounts && snap.devices.vsock) snap.devices.vsock = { ...snap.devices.vsock, mounts };
 		}
 		w.held = snap;
@@ -1234,17 +1279,23 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 	}
 	let spec: WorkerBootSpec, transfer: ArrayBuffer[];
 	let tailscale: TailscaleClient | undefined;
+	const inputAbort = opts.initrd == null ? undefined : new AbortController();
+	const inputSignal = inputAbort && signal ? AbortSignal.any([inputAbort.signal, signal]) : inputAbort?.signal ?? signal;
 	try {
-		let kernel: WorkerSource | WebAssembly.Module, kernelTransfer: ArrayBuffer[] = [], compileMs: number | undefined;
-		if (compileHere) {
+		const prepareKernel = async (): Promise<[WorkerSource | WebAssembly.Module, ArrayBuffer[], number?]> => {
+			if (!compileHere) return toWorkerSource(src, platform, "kernel", progress, inputSignal);
 			const t0 = performance.now();
 			progress({ stage: "compile" });
-			kernel = await loadKernelModule(src, { what: "kernel", readFile: platform.readFile, onProgress: progress, signal, smp: (opts.cpus ?? 1) > 1 });
-			compileMs = performance.now() - t0;
-			progress({ stage: "compiled", ms: compileMs, memory64: moduleIsMemory64(kernel) });
-		} else [kernel, kernelTransfer] = await toWorkerSource(src, platform, "kernel", progress, signal);
-		const [initrd, initrdTransfer] = opts.initrd == null ? [opts.initrd, []]
-			: await toWorkerSource(opts.initrd, platform, "initrd", progress, signal);
+			const kernel = await loadKernelModule(src, { what: "kernel", readFile: platform.readFile, onProgress: progress, signal: inputSignal, smp: (opts.cpus ?? 1) > 1 });
+			const ms = performance.now() - t0;
+			if (!inputSignal?.aborted) progress({ stage: "compiled", ms, memory64: moduleIsMemory64(kernel) });
+			return [kernel, [], ms];
+		};
+		const [[kernel, kernelTransfer, compileMs], [initrd, initrdTransfer]] = await Promise.all([
+			prepareKernel(),
+			opts.initrd == null ? [opts.initrd, []] as const
+				: toWorkerSource(opts.initrd, platform, "initrd", progress, inputSignal),
+		]);
 		if (initrd instanceof WebAssembly.Module) throw new BootError("download", "initrd: a WebAssembly.Module is not an initramfs");
 		if (signal?.aborted) throw new BootError("download", "aborted", { cause: signal.reason });
 		const [disks, diskTransfer] = toWorkerDisks((opts.disks ?? []) as DiskSpec[], platform);
@@ -1267,6 +1318,7 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 			memoryFallbackMiB: opts.memoryFallbackMiB ?? platform.defaultMemoryFallbackMiB,
 			memory64: opts.memory64,
 			jit: opts.jit,
+			aslr: opts.aslr,
 			cpus: opts.cpus,
 			consoleSize: opts.consoleSize,
 			statsIntervalMs: STATS_INTERVAL_MS,
@@ -1289,6 +1341,7 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 		};
 		transfer = [...kernelTransfer, ...initrdTransfer, ...diskTransfer, ...restoreTransfer];
 	} catch (e) {
+		inputAbort?.abort(e);
 		void tailscale?.close();
 		vm.abandon((e as Error)?.message ?? String(e));
 		throw e;
@@ -1320,6 +1373,10 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 		}
 	}
 	if (tailscale) vm.attachTailscale(tailscale, (opts.net as NetSpec).tailscale?.guestAddress !== false);
+	// transferRestore with shared memory: given up as a transferred buffer would be (detached), so
+	// what keeps the caller's options does not keep the machine's memory a second time.
+	const m = opts.restore?.memory;
+	if (opts.transferRestore && typeof SharedArrayBuffer === "function" && m?.buffer instanceof SharedArrayBuffer) opts.restore!.memory = new Uint8Array(0);
 	await vm.started;
 	// Aborted after the worker's kernel started but before its "started" arrived here.
 	if (signal?.aborted) {

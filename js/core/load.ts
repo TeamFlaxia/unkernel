@@ -81,6 +81,24 @@ function toU8(src: ArrayBuffer | ArrayBufferView): Uint8Array {
 
 const isGzip = (b: Uint8Array) => b.length >= 2 && b[0] === 0x1f && b[1] === 0x8b;
 
+/**
+ * The error for a kernel download whose first bytes are markup (`<` after
+ * a BOM and white space) rather than Wasm's or gzip's magic, or undefined.
+ * A dev server answers a file it does not have with its index.html, and
+ * Vite's dev server before Vite 8 pre-bundles the package into
+ * node_modules/.vite/deps/, where `new URL("./unkernel.wasm",
+ * import.meta.url)` names no file.
+ */
+function htmlPageError(head: Uint8Array, url: string): BootError | undefined {
+	let i = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
+	while (i < head.length && (head[i] === 0x20 || head[i] === 0x09 || head[i] === 0x0a || head[i] === 0x0d)) i++;
+	if (head[i] !== 0x3c) return undefined;
+	const hint = /\/\.vite\/deps\//.test(url)
+		? `Vite's dependency optimizer moved unkernel away from unkernel.wasm: add "unkernel" to optimizeDeps.exclude in the Vite config, or use Vite 8 or later`
+		: "a server's answer for a file it does not have?";
+	return new BootError("download", `${url ? `${url} is` : "The kernel's bytes are"} an HTML page, not the kernel: ${hint}`);
+}
+
 /** `bytes` gunzipped if they are gzip (by the magic), else `bytes`. */
 export async function gunzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
 	if (!isGzip(bytes)) return bytes;
@@ -90,9 +108,10 @@ export async function gunzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
 
 /**
  * `r` with its body gunzipped if it starts with gzip's magic (streamed),
- * else as it is; with `headers`. It reads the first chunk to tell.
+ * else as it is; with `headers`. It reads the first chunk to tell, and
+ * rejects with htmlPageError() for a page.
  */
-async function gunzipBody(r: Response, headers: HeadersInit): Promise<Response> {
+async function gunzipBody(r: Response, headers: HeadersInit, url: string): Promise<Response> {
 	if (!r.body) return new Response(r.body, { status: r.status, headers });
 	const reader = r.body.getReader();
 	let head = new Uint8Array(0);
@@ -103,6 +122,11 @@ async function gunzipBody(r: Response, headers: HeadersInit): Promise<Response> 
 		n.set(head);
 		n.set(c.value, head.length);
 		head = n;
+	}
+	const page = htmlPageError(head, url);
+	if (page) {
+		await reader.cancel(page).catch(() => {});
+		throw page;
 	}
 	const body = new ReadableStream<Uint8Array>({
 		start(c) { if (head.length) c.enqueue(head); },
@@ -170,7 +194,11 @@ function withProgress(r: Response, url: string, opts: LoadOptions, headers?: Hea
 			return reader.cancel(reason);
 		},
 	});
-	return [new Response(body, { status: r.status, headers: headers ?? r.headers }), () => failed];
+	// A caller-supplied Response may not have been fetched with our signal.
+	const readable = opts.signal
+		? body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal: opts.signal })
+		: body;
+	return [new Response(readable, { status: r.status, headers: headers ?? r.headers }), () => failed];
 }
 
 /**
@@ -189,6 +217,7 @@ async function readResponse(r: Response, url: string, opts: LoadOptions): Promis
 		return new Uint8Array(await withProgress(r, url, opts)[0].arrayBuffer());
 	} catch (e) {
 		if (e instanceof BootError) throw e;
+		if (opts.signal?.aborted) throw new BootError("download", "aborted", { cause: opts.signal.reason });
 		throw new BootError("download", `Reading ${url} failed: ${(e as Error).message}`, { cause: e });
 	}
 }
@@ -208,18 +237,27 @@ export async function loadBytes(src: BytesSource, opts: LoadOptions = {}): Promi
  */
 export async function loadKernelModule(src: KernelSource, opts: LoadOptions = {}): Promise<WebAssembly.Module> {
 	if (src instanceof WebAssembly.Module) return src;
-	const compile = async (bytes: Uint8Array) => {
+	// Aborted (by the caller, or because the initrd beside it failed): skip the steps left.
+	const checkAborted = () => {
+		if (opts.signal?.aborted) throw new BootError("download", "aborted", { cause: opts.signal.reason });
+	};
+	const compile = async (bytes: Uint8Array, url = "") => {
+		checkAborted();
+		const page = htmlPageError(bytes.subarray(0, 64), url);
+		if (page) throw page;
 		try {
 			bytes = await gunzipBytes(bytes);
 		} catch (e) {
 			throw new BootError("download", `The kernel is gzip that does not decompress: ${(e as Error).message}`, { cause: e });
 		}
+		checkAborted();
 		if (opts.smp) {
 			try {
 				bytes = (await smpKernelFromBundle(bytes)) ?? bytes;
 			} catch (e) {
 				throw new BootError("compile", `Deriving the SMP kernel from the bundle failed: ${(e as Error).message}`, { cause: e });
 			}
+			checkAborted();
 		}
 		try {
 			return await WebAssembly.compile(bytes as Uint8Array<ArrayBuffer>);
@@ -231,21 +269,22 @@ export async function loadKernelModule(src: KernelSource, opts: LoadOptions = {}
 	let r: Response;
 	if (isLocation(src)) {
 		const local = opts.readFile?.(src);
-		if (local) return compile(await local);
+		if (local) return compile(await local, String(src));
 		r = await fetchOk(src, opts.signal);
 	} else {
 		r = src;
 	}
 	const url = r.url || (isLocation(src) ? String(src) : "");
-	if (opts.smp || typeof WebAssembly.compileStreaming !== "function" || !r.body) return compile(await readResponse(r, url, { ...opts, what: "kernel" }));
+	if (opts.smp || typeof WebAssembly.compileStreaming !== "function" || !r.body) return compile(await readResponse(r, url, { ...opts, what: "kernel" }), url);
 	// Progress counts the bytes as they arrive (a .wasm.gz's, against its Content-Length).
 	const [counted, readError] = withProgress(r, url, { ...opts, what: "kernel" });
 	try {
-		return await WebAssembly.compileStreaming(await gunzipBody(counted, WASM_HEADERS));
+		return await WebAssembly.compileStreaming(await gunzipBody(counted, WASM_HEADERS, url));
 	} catch (e) {
 		if (e instanceof BootError) throw e;
+		if (opts.signal?.aborted) throw new BootError("download", "aborted", { cause: opts.signal.reason });
 		const re = readError();
-		if (re !== undefined || opts.signal?.aborted)
+		if (re !== undefined)
 			throw new BootError("download", `Fetching ${url} failed: ${(re as Error)?.message ?? (e as Error).message}`, { cause: re ?? e });
 		throw new BootError("compile", `Compiling the kernel failed: ${(e as Error).message}`, { cause: e });
 	}

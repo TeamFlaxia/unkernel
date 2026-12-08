@@ -28,9 +28,14 @@ export const XWL_PACKAGES = ["xwayland", "x11-xserver-utils", "libxcb-cursor0", 
 export const XWL_ROOTFUL_PACKAGES = ["xwayland", "x11-xserver-utils", "libdecor-0-plugin-1-cairo"];
 
 const SAT_RPM = "xwayland-satellite-0.8.3-1.fc43.aarch64.rpm";
+/** The mirrors' copy, signed with Fedora 43's key. */
 const SAT_SHA256 = "e721c1efd1dee42f25763c3a132fc8d063cc3ae41c9ad6208683b30a19efb986";
-/** Koji keeps every build (the mirrors drop one when an update replaces it); https only. The signed copy (Fedora 43's key), the mirrors' file. */
-const SAT_KOJI = `https://kojipkgs.fedoraproject.org/packages/xwayland-satellite/0.8.3/1.fc43/data/signed/31645531/aarch64/${SAT_RPM}`;
+/**
+ * Koji keeps every build (the mirrors drop one when an update replaces it); https only. The build's unsigned
+ * copy (Koji prunes the signed ones): another header, the same xwayland-satellite.
+ */
+const SAT_KOJI = `https://kojipkgs.fedoraproject.org/packages/xwayland-satellite/0.8.3/1.fc43/aarch64/${SAT_RPM}`;
+const SAT_KOJI_SHA256 = "0ddf1e8d5071d54d3edc407a5d9f855a784625c46b6ba7a74f8062f8ac7cf0ea";
 /** Where satellite lives in the guest, shared by the apps (relative to home). */
 const SAT_DIR = ".local/lib/xwayland-satellite";
 /** The Debian image's own copy (guest/distro/debian/pins.sh), taken first. */
@@ -65,10 +70,11 @@ sat=$HOME/${SAT_DIR}
 if [ -z "\${XWL_ROOTFUL:-}" ] && [ ! -x "$sat/xwayland-satellite" ]; then
 	mkdir -p "$sat"
 	rpm=$sat/${SAT_RPM}
-	echo "${SAT_SHA256}  $rpm" | sha256sum -c --quiet 2>/dev/null ||
+	rpm_ok() { printf '%s  %s\\n' ${SAT_SHA256} "$rpm" ${SAT_KOJI_SHA256} "$rpm" | sha256sum -c 2>/dev/null | grep -q ': OK$'; }
+	rpm_ok ||
 		curl -fL# -o "$rpm" ${SAT_KOJI} ||
 		{ echo "xwayland-satellite: download failed"; exit 1; }
-	echo "${SAT_SHA256}  $rpm" | sha256sum -c --quiet || { rm -f "$rpm"; echo "xwayland-satellite: wrong SHA-256, deleted"; exit 1; }
+	rpm_ok || { rm -f "$rpm"; echo "xwayland-satellite: wrong SHA-256, deleted"; exit 1; }
 	bsdtar -xOf "$rpm" ./usr/bin/xwayland-satellite >"$sat/xwayland-satellite.part"
 	chmod 755 "$sat/xwayland-satellite.part"
 	mv "$sat/xwayland-satellite.part" "$sat/xwayland-satellite"

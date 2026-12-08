@@ -332,7 +332,7 @@ export async function fetchDistroFrom(root: string, name: string, opts: FetchDis
 	return file;
 }
 
-/** fetchDistroFrom() for the package at the `root` URL (an entry's `new URL("..", import.meta.url)`). */
+/** fetchDistroFrom() for the package at the `root` URL (an entry's `new URL("..", String(import.meta.url))`). */
 export function distroFetcher(root: URL): (name: string, opts?: FetchDistroOptions) => Promise<string> {
 	const dir = fileURLToPath(root);
 	return (name, opts) => fetchDistroFrom(dir, name, opts);

@@ -6,14 +6,14 @@
 // KW.errors, KW.screenText(), KW.memActualMiB, KW.term, KW.vm (the SDK's KernelInstance, or with
 // ?worker=1 a WorkerKernel, which has no low-level kernel; KW.vm.stats(), KW.vm.evdev,
 // KW.vm.frame() in both),
-// KW.jitStats() (kwemu's JIT counters), the data disk (KW.dataDisk, KW.sync(),
+// KW.jitStats() (kwemu's JIT counters), KW.wasi (the WASI programs' server: its stats), the data disk (KW.dataDisk, KW.sync(),
 // KW.exportData(), KW.importData(), KW.resetData()), KW.suspend() (session.ts), the terminals (KW.windows, named so
 // for the tests: list(), open(), select(), close(), text(), send(); wterms.ts), the guest preview (KW.preview: open(), close(), url();
 // preview.ts), the Wayland desktop (KW.wayland: windows(), container(); wayland.ts), the window manager (KW.wm: wm.ts,
 // open(), focus(), list()…); KW.kernel and globalThis.kernel (the
 // low-level Kernel, with sendInput(); not in worker mode) and globalThis.term (the wterm WTerm).
 import type { Config } from "./config.ts";
-import type { CowDisk, JitStats, KernelHandle } from "./sdk.ts";
+import type { CowDisk, JitStats, KernelHandle, WasiExecServer } from "./sdk.ts";
 import type { Ui } from "./ui.ts";
 
 export interface KWError {
@@ -86,6 +86,8 @@ export interface KWGlobal {
 	screenText?: () => string;
 	memActualMiB?: number;
 	jitStats?: () => JitStats;
+	/** The guest's WASI programs' server (boot.ts, with the kernel; its stats.busyMs counts into the CPU figure, stats.ts). */
+	wasi?: WasiExecServer;
 	/** The data disk, once attached (null: none). */
 	dataDisk?: CowDisk | null;
 	/** Ask the guest to sync its file systems to the persistent disks; true once confirmed. */

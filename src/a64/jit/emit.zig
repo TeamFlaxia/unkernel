@@ -26,7 +26,8 @@
 //!                                  code (jitcore.zig, `I.sync`)
 //! `generic` ops (FP, AdvSIMD, system, exclusives, LSE, crypto: what the
 //! tier runs through the reference interpreter) become calls of
-//! `opexec.jitGeneric` through the kernel's function table, where the host
+//! `opexec.jitGeneric` (`opexec.jitFp` for the FP and AdvSIMD arithmetic
+//! groups) through the kernel's function table, where the host
 //! offers it (jitcore.zig, cap_table; else they are handed back): `generic`
 //! below; the frequent ones are translated inline (generic.zig). common.zig
 //! has the locals, slot access and Use helpers.
@@ -42,6 +43,7 @@ const opexec = @import("../opexec.zig");
 const gen = @import("generic.zig");
 const vec = @import("vec.zig");
 const atomic = @import("atomic.zig");
+const crc = @import("crc.zig");
 const Cpu = kwemu.Cpu;
 const Block = kwemu.Block;
 const H = O.H;
@@ -113,6 +115,8 @@ pub const EmitExt = struct {
     /// through `sync`) loads them first, so a run of generic ops spills and
     /// reloads once.
     stale: bool = false,
+    member: []const Op = &.{},
+    scalar_end: usize = 0,
     alu: alu.Ext = .{},
     bits: bits.Ext = .{},
     mem: mem.Ext = .{},
@@ -150,7 +154,7 @@ pub fn supported(o: Op) bool {
         .bits => bits.supported(o),
         .mem => mem.supported(o),
         .branch => branch.supported(o),
-        .none => jc.table_ok or gen.decode(o.aux()) != null or atomic.decode(o.aux()) != null or xzrLoad(o) != null or vec.decode(o.aux()) != null,
+        .none => jc.table_ok or gen.decode(o.aux()) != null or atomic.decode(o.aux()) != null or xzrLoad(o) != null or vec.decode(o.aux()) != null or crc.decode(o.aux()) != null,
     };
 }
 
@@ -161,7 +165,7 @@ pub fn usage(o: Op) Use {
         .mem => mem.usage(o),
         .branch => branch.usage(o),
         // A call spills and reloads what the module holds (`generic`).
-        .none => if (gen.decode(o.aux())) |f| gen.usage(f) else if (atomic.decode(o.aux())) |a| atomic.usage(a) else if (xzrLoad(o)) |l| mem.usage(l) else if (vec.decode(o.aux())) |v| vec.usage(v) else .{},
+        .none => if (gen.decode(o.aux())) |f| gen.usage(f) else if (atomic.decode(o.aux())) |a| atomic.usage(a) else if (xzrLoad(o)) |l| mem.usage(l) else if (vec.decode(o.aux())) |v| vec.usage(v) else if (crc.decode(o.aux())) |x| crc.usage(x) else .{},
     };
 }
 
@@ -173,9 +177,11 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
     const zl: ?Op = if (family(o.h) == .none and fast == null and aa == null) xzrLoad(o) else null;
     const vv: ?vec.V = if (family(o.h) == .none and fast == null and aa == null and zl == null) vec.decode(o.aux()) else null;
     const vok = if (vv) |v| vec.enabled(e, v) else false;
+    const cc: ?crc.Crc = if (family(o.h) == .none and fast == null and aa == null and zl == null and vv == null) crc.decode(o.aux()) else null;
+    const cok = if (cc) |x| crc.enabled(e, x) else false;
     // A pending AESE/AESD is consumed by its AESMC/AESIMC, else written now.
     if (!(vok and vec.consumes(e, vv.?))) vec.flush(e);
-    if (e.x.stale and (family(o.h) != .none or fast != null or aok or zl != null or vok)) {
+    if (e.x.stale and (family(o.h) != .none or fast != null or aok or zl != null or vok or cok)) {
         reload(e);
         e.x.stale = false;
     }
@@ -184,7 +190,7 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
         .bits => bits.emit(e, o, at),
         .mem => mem.emit(e, o, at),
         .branch => branch.emit(e, o, at),
-        .none => if (fast) |f| gen.emit(e, f, at) else if (aok) atomic.emit(e, aa.?, at) else if (zl) |l| mem.emit(e, l, at) else if (vok) vec.emit(e, vv.?, at) else if (e.table) generic(e, o, at) else e.handBack(at.k, at.pc),
+        .none => if (fast) |f| gen.emit(e, f, at) else if (aok) atomic.emit(e, aa.?, at) else if (zl) |l| mem.emit(e, l, at) else if (vok) vec.emit(e, vv.?, at) else if (cok) crc.emit(e, cc.?, at) else if (e.table) generic(e, o, at) else e.handBack(at.k, at.pc),
     }
 }
 
@@ -196,22 +202,29 @@ fn xzrLoad(o: Op) ?Op {
 }
 
 /// A `generic` op: the reference interpreter runs it (`opexec.jitGeneric`,
-/// called through env.table). It may read and write any register, so the
+/// or `opexec.jitFp` for the FP and AdvSIMD arithmetic groups, called
+/// through env.table). It may read and write any register, so the
 /// module's registers are written back before the call (the ones it
 /// writes; NZCV synced first) and loaded again after it (all it holds),
 /// and NZCV is exact afterwards. The call returns 0: retired, go on; 1: not
 /// executed (a fault, a trap, MRS CNTVCT_EL0): hand it back, the
 /// interpreter runs it again and raises what it raises; 2: retired, and
 /// the block must end after it (it stored into decoded code, IC IVAU):
-/// leave as a side exit to the next instruction.
+/// leave as a side exit to the next instruction. Words the reference always
+/// traps on (BRK, HVC and the rest of exception generation but SVC, which
+/// generic.zig translates; UDF and unallocated space) are handed back
+/// without the call.
 fn generic(e: *Emit, o: Op, at: At) void {
+    if (alwaysTraps(o.aux())) return e.handBack(at.k, at.pc);
     const u = e.use.?.*;
     if (!e.x.stale) spill(e, u);
     e.get(jc.l_x);
     e.get(jc.l_cpu);
     e.k64(o.aux());
     e.k64(at.pc);
-    e.callTable(@intFromPtr(&opexec.jitGeneric));
+    // FP and AdvSIMD arithmetic: straight into their group file (jitFp)
+    const g = @import("../decode.zig").route(@truncate(o.aux()));
+    e.callTable(if (g == .fp or g == .simd_arith) @intFromPtr(&opexec.jitFp) else @intFromPtr(&opexec.jitGeneric));
     e.set(cm.l_t);
     e.x.stale = true;
     alu.exactNow(e);
@@ -231,6 +244,12 @@ fn generic(e: *Emit, o: Op, at: At) void {
         e.brExit();
     }
     e.close();
+}
+
+/// The reference raises KW_EV_ILLEGAL or KW_EV_BREAKPOINT for `raw` under
+/// any state (branch.exception, decode.route).
+fn alwaysTraps(raw: u32) bool {
+    return raw & 0xff00_0000 == 0xd400_0000 or @import("../decode.zig").route(raw) == .unallocated;
 }
 
 /// Write back what the module's code wrote (lazy NZCV first).
@@ -279,6 +298,8 @@ pub fn blockUse(o: []const Op) Use {
 }
 
 pub fn beginMember(e: *Emit, o: []const Op) void {
+    e.x.member = o;
+    e.x.scalar_end = 0;
     e.x.stale = false; // a member is entered with its locals current
     vec.beginMember(e);
     alu.beginMember(e, o);
@@ -420,6 +441,7 @@ test {
     _ = gen;
     _ = atomic;
     _ = vec;
+    _ = crc;
     _ = alu;
     _ = bits;
     _ = mem;
@@ -579,7 +601,8 @@ fn genFast(r: std.Random, out: []u32, pc: u64) usize {
 /// without IXC (the hot path needs it set; FMADD, and double
 /// FMUL/FDIV/FSQRT with a non-zero result, take the fast path only then),
 /// and after half the ops the flags they set (MRS FPSR into a register,
-/// then MSR FPSR, XZR). FADD, FSUB, FMUL and FDIV are 3 in 18 picks.
+/// then MSR FPSR, XZR). FADD, FSUB, FMUL and FDIV are 3 in 22 picks;
+/// SCVTF/UCVTF and FCVTZS/FCVTZU come in both forms (integer in X or in V).
 fn genFp(r: std.Random, out: []u32, pc: u64) usize {
     _ = pc;
     const v = struct {
@@ -592,10 +615,10 @@ fn genFp(r: std.Random, out: []u32, pc: u64) usize {
     const vm = v.reg(r);
     const ftype: u32 = r.uintLessThan(u32, 2) << 22; // single, double
     const x9: u32 = 9;
-    switch (r.uintLessThan(u32, 18)) {
+    switch (r.uintLessThan(u32, 23)) {
         0, 1, 2 => { // an edge value into Vd: top 16 bits by MOVZ, low bits by MOVK
             const dbl = r.boolean();
-            const exps = [_]u32{ 0, 1, 2, 3, 579, 580, 581, 0x3fe, 0x3ff, 0x400, 0x433, 0x434, 1459, 1460, 1461, 0x7fd, 0x7fe, 0x7ff };
+            const exps = [_]u32{ 0, 1, 2, 3, 579, 580, 581, 0x3fe, 0x3ff, 0x400, 0x41e, 0x41f, 0x433, 0x434, 0x43e, 0x453, 1459, 1460, 1461, 0x7fd, 0x7fe, 0x7ff };
             const sexps = [_]u32{ 0, 1, 2, 3, 0x7e, 0x7f, 0x80, 0x96, 0x97, 0xfd, 0xfe, 0xff };
             const sign: u32 = r.uintLessThan(u32, 2) << 15;
             if (dbl) {
@@ -673,7 +696,21 @@ fn genFp(r: std.Random, out: []u32, pc: u64) usize {
             return 2;
         },
         15 => out[0] = 0x1e22_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | ((if (r.boolean()) x9 else kt.anyReg(r)) << 5) | vd, // scvtf, ucvtf
-        else => out[0] = 0x1e38_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | (if (r.uintLessThan(u32, 8) == 0) 31 else kt.dst(r)), // fcvtzs, fcvtzu
+        // The scalar AdvSIMD forms (the integer in a V register).
+        16 => {
+            // half the time an integer from x9 (case 3's edge values) first
+            if (r.boolean()) {
+                out[0] = (if (ftype != 0) @as(u32, 0x9e67_0000) else 0x1e27_0000) | (x9 << 5) | vn; // fmov dN, x9 / sN, w9
+                out[1] = 0x5e21_d800 | (r.uintLessThan(u32, 2) << 29) | ftype | (vn << 5) | vd; // scvtf, ucvtf
+                return 2;
+            }
+            out[0] = 0x5e21_d800 | (r.uintLessThan(u32, 2) << 29) | ftype | (vn << 5) | vd;
+        },
+        17 => out[0] = 0x5ea1_b800 | (r.uintLessThan(u32, 2) << 29) | ftype | (vn << 5) | vd, // fcvtzs, fcvtzu (scalar AdvSIMD)
+        18 => out[0] = 0x1e20_0400 | ftype | (vm << 16) | (r.uintLessThan(u32, 16) << 12) | (vn << 5) | r.uintLessThan(u32, 32), // fccmp/e
+        19 => out[0] = 0x1e24_0000 | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | kt.anyReg(r), // fcvtas/u Wd, Sn
+        22 => out[0] = 0x1e7e_0000 | (vn << 5) | (if (r.boolean()) kt.dst(r) else 31), // fjcvtzs wD, dN
+        else => out[0] = 0x1e38_0000 | (r.uintLessThan(u32, 2) << 31) | ftype | (r.uintLessThan(u32, 2) << 16) | (vn << 5) | (if (r.uintLessThan(u32, 8) == 0) 31 else kt.dst(r)), // fcvtzs, fcvtzu (20, 21)
     }
     // Half the time the flags of this op alone: FPSR into a register, then
     // cleared (the end state alone hides a flag that a later op sets too).
@@ -811,6 +848,80 @@ fn genXzrLoad(r: std.Random, out: []u32, pc: u64) usize {
     return 2;
 }
 
+/// Scalar FP forms off their fast paths (generic.zig `fpSlow`, through
+/// opexec.jitFp) over V0..V5 holding mostly NaN, infinite and tiny values
+/// (vec.specialFp, FMOV): FADD, FSUB, FMUL, FDIV, FNMUL, FMAX/FMIN(NM),
+/// FSQRT, FMADD/FMSUB/FNMADD/FNMSUB, FRINT*, FCVT (S to D, D to S), FCMP/
+/// FCMPE (register and #0.0), FCCMP/FCCMPE; FPCR mostly 0 (else FZ, DN or a
+/// rounding mode), FPSR mostly IXC alone, read back with NZCV after half
+/// the ops and set to IXC again.
+fn genFpSpecial(r: std.Random, out: []u32, pc: u64) usize {
+    _ = pc;
+    const vd = r.uintLessThan(u32, 6);
+    const vn = r.uintLessThan(u32, 6);
+    const vm = r.uintLessThan(u32, 6);
+    const dbl = r.boolean();
+    const ftype: u32 = @as(u32, @intFromBool(dbl)) << 22;
+    const x9: u32 = 9;
+    switch (r.uintLessThan(u32, 18)) {
+        0, 1, 2, 3, 4 => {
+            vec.specialFp(r, out, dbl);
+            out[2] = (if (dbl) @as(u32, 0x9e67_0000) else 0x1e27_0000) | (x9 << 5) | vd; // fmov dD, x9 / sD, w9
+            return 3;
+        },
+        5 => {
+            const fc: u32 = if (r.uintLessThan(u32, 4) != 0) 0 else switch (r.uintLessThan(u32, 5)) {
+                0 => 1 << 8,
+                1 => 1 << 9,
+                else => r.uintLessThan(u32, 4) << 6,
+            };
+            out[0] = 0xd2a0_0000 | (fc << 5) | x9; // movz x9, #fc, lsl 16
+            out[1] = 0xd51b_4400 | x9; // msr fpcr, x9
+            return 2;
+        },
+        6 => {
+            out[0] = 0xd280_0000 | (@as(u32, switch (r.uintLessThan(u32, 5)) {
+                0 => 0,
+                1 => 0x9f,
+                else => 0x10,
+            }) << 5) | x9;
+            out[1] = 0xd51b_4420 | x9; // msr fpsr, x9
+            return 2;
+        },
+        7, 8 => out[0] = 0x1e20_0800 | ftype | (vm << 16) | (r.uintLessThan(u32, 4) << 12) | (vn << 5) | vd, // fmul, fdiv, fadd, fsub
+        9 => out[0] = 0x1e20_8800 | ftype | (vm << 16) | (vn << 5) | vd, // fnmul
+        10 => out[0] = 0x1e20_4800 | ftype | (vm << 16) | (r.uintLessThan(u32, 4) << 12) | (vn << 5) | vd, // fmax, fmin, fmaxnm, fminnm
+        11 => out[0] = 0x1e21_c000 | ftype | (vn << 5) | vd, // fsqrt
+        12 => out[0] = 0x1f00_0000 | ftype | (r.uintLessThan(u32, 2) << 21) | (vm << 16) | (r.uintLessThan(u32, 2) << 15) | (r.uintLessThan(u32, 6) << 10) | (vn << 5) | vd, // fmadd, fmsub, fnmadd, fnmsub
+        13 => out[0] = 0x1e24_4000 | ftype | (([_]u32{ 0, 1, 2, 3, 4, 6, 7 })[r.uintLessThan(usize, 7)] << 15) | (vn << 5) | vd, // frint[npmzaxi]
+        14 => out[0] = if (r.boolean()) 0x1e62_4000 | (vn << 5) | vd else 0x1e22_c000 | (vn << 5) | vd, // fcvt sD, dN / dD, sN
+        15, 16 => { // fcmp/fcmpe (register or #0.0), NZCV read
+            const zero = r.boolean();
+            out[0] = 0x1e20_2000 | ftype | ((if (zero) 0 else vm) << 16) | (vn << 5) | (r.uintLessThan(u32, 2) << 4) | (@as(u32, @intFromBool(zero)) << 3);
+            out[1] = 0xd53b_4200 | kt.dst(r); // mrs xD, nzcv
+            return 2;
+        },
+        else => { // fccmp/fccmpe after an integer compare, NZCV read
+            out[0] = 0xeb00_001f | (kt.anyReg(r) << 16) | ((kt.anyReg(r) & 30) << 5); // cmp
+            out[1] = 0x1e20_0400 | ftype | (vm << 16) | (r.uintLessThan(u32, 16) << 12) | (vn << 5) | (r.uintLessThan(u32, 2) << 4) | r.uintLessThan(u32, 16);
+            out[2] = 0xd53b_4200 | kt.dst(r); // mrs xD, nzcv
+            return 3;
+        },
+    }
+    if (r.boolean()) {
+        out[1] = 0xd53b_4420 | kt.dst(r); // mrs xD, fpsr
+        out[2] = 0xd280_0200 | x9; // movz x9, #0x10 (IXC)
+        out[3] = 0xd51b_4420 | x9; // msr fpsr, x9
+        return 4;
+    }
+    return 1;
+}
+
+test "a64 jit: generic, NaN, infinite and tiny operands" {
+    try kt.kind(.generic, genFpSpecial, .{ .rounds = 400, .words = 48 });
+    try kt.kind(.generic, genFpSpecial, .{ .seed = 2, .rounds = 400, .words = 48 });
+}
+
 test "a64 jit: generic, loads into XZR" {
     try kt.kind(.generic, genXzrLoad, .{});
     try kt.kind(.generic, genXzrLoad, .{ .warm_tlb = true, .seed = 2, .words = 60 });
@@ -835,4 +946,244 @@ test "a64 jit: generic" {
     try kt.kind(.generic, genGeneric, .{});
     try kt.kind(.generic, genGeneric, .{ .warm_tlb = true, .seed = 2 });
     try kt.kind(.generic, genGeneric, .{ .rwx_code = true, .warm_tlb = true, .seed = 3, .rounds = 100 });
+}
+
+/// Scalar FRINTN/P/M/Z/A/X/I, FCVTNS/NU/PS/PU/MS/MU/AS/AU (S/D to W/X),
+/// FNMUL and the fixed-point SCVTF/UCVTF/FCVTZS/FCVTZU (#fbits), with their
+/// reserved neighbours (FRINT opcode 001101, FCVTA with rmode != 0, FP16,
+/// dp2 opcode 1001, a W form with scale < 32), on V0..V7 between
+/// `genFp`'s words, over values that round differently by mode: FMOV
+/// immediates (ties such as 0.5, 2.5, -1.5), values next to 2^23, 2^24,
+/// 2^31, 2^32, 2^52, 2^53, 2^63 and 2^64 with a half or other fraction,
+/// FPCR with every RMode, FZ and DN, FPSR clear or IXC; after half the ops
+/// the flags they set (MRS FPSR, then MSR FPSR, XZR).
+fn genFpRound(r: std.Random, out: []u32, pc: u64) usize {
+    const vd = r.uintLessThan(u32, 8);
+    const vn = r.uintLessThan(u32, 8);
+    const vm = r.uintLessThan(u32, 8);
+    const ftype: u32 = (if (r.uintLessThan(u32, 32) == 0) @as(u32, 3) else r.uintLessThan(u32, 2)) << 22;
+    const xd = if (r.uintLessThan(u32, 8) == 0) 31 else kt.dst(r);
+    const sf = kt.sf(r);
+    const x9: u32 = 9;
+    switch (r.uintLessThan(u32, 16)) {
+        0, 1 => return genFp(r, out, pc),
+        2 => { // a small exact value (FMOV immediate): halves, quarters, ...
+            out[0] = 0x1e20_1000 | (r.uintLessThan(u32, 2) << 22) | (r.uintLessThan(u32, 256) << 13) | vd;
+            return 1;
+        },
+        3 => { // a value next to a rounding or range limit into Vd
+            const sign: u32 = r.uintLessThan(u32, 2) << 15;
+            if (r.boolean()) {
+                const exps = [_]u32{ 0x3fd, 0x3fe, 0x3ff, 0x400, 0x41d, 0x41e, 0x41f, 0x420, 0x432, 0x433, 0x434, 0x43d, 0x43e, 0x43f, 0x440, 0x000, 0x7ff };
+                const e = exps[r.uintLessThan(usize, exps.len)];
+                const top: u32 = sign | (e << 4) | switch (r.uintLessThan(u32, 4)) {
+                    0 => 0,
+                    1 => 8,
+                    2 => 15,
+                    else => r.uintLessThan(u32, 16),
+                };
+                out[0] = 0xd2e0_0000 | (top << 5) | x9; // movz x9, #top, lsl 48
+                const mid: u32 = switch (r.uintLessThan(u32, 4)) {
+                    0 => 0,
+                    1 => 0x10, // the half of a value next to 2^31
+                    2 => 0xffff,
+                    else => r.uintLessThan(u32, 65536),
+                };
+                out[1] = 0xf2a0_0000 | (mid << 5) | x9; // movk x9, #mid, lsl 16
+                const low: u32 = switch (r.uintLessThan(u32, 4)) {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0xffff,
+                    else => r.uintLessThan(u32, 65536),
+                };
+                out[2] = 0xf280_0000 | (low << 5) | x9; // movk x9, #low
+                out[3] = 0x9e67_0000 | (x9 << 5) | vd; // fmov dD, x9
+                return 4;
+            }
+            const exps = [_]u32{ 0x7d, 0x7e, 0x7f, 0x80, 0x95, 0x96, 0x97, 0x9d, 0x9e, 0x9f, 0xa0, 0xbd, 0xbe, 0xbf, 0xc0, 0x00, 0xff };
+            const e = exps[r.uintLessThan(usize, exps.len)];
+            const top: u32 = sign | (e << 7) | switch (r.uintLessThan(u32, 4)) {
+                0 => 0,
+                1 => 0x40,
+                2 => 0x7f,
+                else => r.uintLessThan(u32, 128),
+            };
+            out[0] = 0x52a0_0000 | (top << 5) | x9; // movz w9, #top, lsl 16
+            const low: u32 = switch (r.uintLessThan(u32, 4)) {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff,
+                else => r.uintLessThan(u32, 65536),
+            };
+            out[1] = 0x7280_0000 | (low << 5) | x9; // movk w9, #low
+            out[2] = 0x1e27_0000 | (x9 << 5) | vd; // fmov sD, w9
+            return 3;
+        },
+        4 => { // FPCR: any RMode, FZ, DN
+            const fc: u32 = (r.uintLessThan(u32, 8) << 6) | (r.uintLessThan(u32, 2) << 9); // of FPCR >> 16
+            out[0] = 0xd2a0_0000 | (fc << 5) | x9; // movz x9, #fc, lsl 16
+            out[1] = 0xd51b_4400 | x9; // msr fpcr, x9
+            return 2;
+        },
+        5 => { // FPSR: 0 or IXC
+            out[0] = 0xd280_0000 | ((if (r.boolean()) @as(u32, 0) else 0x10) << 5) | x9;
+            out[1] = 0xd51b_4420 | x9; // msr fpsr, x9
+            return 2;
+        },
+        6, 7, 8 => { // FRINT*: opcode 001000 .. 001111 (001101 reserved)
+            const opc: u32 = if (r.uintLessThan(u32, 16) == 0) 0b001101 else ([_]u32{ 8, 9, 10, 11, 12, 14, 15 })[r.uintLessThan(usize, 7)];
+            out[0] = 0x1e20_4000 | ftype | (opc << 15) | (vn << 5) | vd;
+        },
+        9, 10, 11 => { // FCVT{N,P,M,Z,A}{S,U} to W/X (FCVTA with rmode != 0 reserved)
+            const rmode: u32 = if (r.uintLessThan(u32, 3) == 0) 0 else r.uintLessThan(u32, 4);
+            const opc: u32 = r.uintLessThan(u32, 2) | (if (r.uintLessThan(u32, 3) == 0 and (rmode == 0 or r.uintLessThan(u32, 8) == 0)) @as(u32, 4) else 0);
+            out[0] = 0x1e20_0000 | sf | ftype | (rmode << 19) | (opc << 16) | (vn << 5) | xd;
+        },
+        12 => out[0] = 0x1e20_0800 | ftype | (vm << 16) | ((if (r.uintLessThan(u32, 16) == 0) @as(u32, 9) else 8) << 12) | (vn << 5) | vd, // fnmul (dp2 opcode 1001 reserved)
+        13 => { // SCVTF/UCVTF (fixed point), the integer from x9 half the time
+            const scale: u32 = if (sf == 0 and r.uintLessThan(u32, 16) != 0) 32 + r.uintLessThan(u32, 32) else r.uintLessThan(u32, 64);
+            out[0] = 0x1e02_0000 | sf | ftype | (r.uintLessThan(u32, 2) << 16) | (scale << 10) | ((if (r.boolean()) x9 else kt.anyReg(r)) << 5) | vd;
+        },
+        else => { // FCVTZS/FCVTZU (fixed point)
+            const scale: u32 = if (sf == 0 and r.uintLessThan(u32, 16) != 0) 32 + r.uintLessThan(u32, 32) else r.uintLessThan(u32, 64);
+            out[0] = 0x1e18_0000 | sf | ftype | (r.uintLessThan(u32, 2) << 16) | (scale << 10) | (vn << 5) | xd;
+        },
+    }
+    if (r.boolean()) {
+        out[1] = 0xd53b_4420 | kt.dst(r); // mrs xD, fpsr
+        out[2] = 0xd51b_4420 | 31; // msr fpsr, xzr
+        return 3;
+    }
+    return 1;
+}
+
+test "a64 jit: generic, rounding, directed conversions, FNMUL, fixed point" {
+    try kt.kind(.generic, genFpRound, .{ .rounds = 400, .words = 48 });
+    try kt.kind(.generic, genFpRound, .{ .seed = 2, .rounds = 400, .words = 48 });
+}
+
+test "a64 jit: generic, genFpRound draws every new inline form" {
+    // frint: rnd * 2 + h; cvtr: 16 + rnd * 8 + op * 4 + h * 2 + q; cvta:
+    // 40 + op * 4 + h * 2 + q; FNMUL: 48 + h; fixed cvtf: 50 + op * 4 + h *
+    // 2 + q; fixed cvtz: 58 + the same.
+    var seen = [_]u32{0} ** 66;
+    var prng = std.Random.DefaultPrng.init(1);
+    const r = prng.random();
+    var buf: [8]u32 = undefined;
+    for (0..20000) |_| {
+        const k = genFpRound(r, &buf, kt.code_va);
+        for (buf[0..k]) |w| {
+            const f = gen.decode(w) orelse continue;
+            const shape: usize = @as(usize, f.op & 1) * 4 + @as(usize, f.h) * 2 + @intFromBool(f.q);
+            const i: ?usize = switch (f.kind) {
+                .frint => @as(usize, f.rnd) * 2 + f.h,
+                .cvtr => 16 + @as(usize, f.rnd) * 8 + shape,
+                .cvta => 40 + shape,
+                .farith => if (f.neg) 48 + @as(usize, f.h) else null,
+                .cvtf => if (f.fbits != 0) 50 + shape else null,
+                .cvtz => if (f.fbits != 0) 58 + shape else null,
+                else => null,
+            };
+            if (i) |j| seen[j] += 1;
+        }
+    }
+    for (seen, 0..) |n, j| {
+        if (j == 10 or j == 11) continue; // frint rnd 5: reserved
+        if (n == 0) {
+            std.debug.print("genFpRound: form {d} never drawn\n", .{j});
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+/// FMADD, FMSUB, FNMADD, FNMSUB (S and D) whose exact result is zero from
+/// non-zero operands: Va = Vn * Vm by FMUL (exact for short significands,
+/// rounded near the ends of the range), FNEG of Va at random, then any of
+/// the four forms, so that half the picks cancel exactly; operands with a
+/// 1-4 bit significand (MOVZ, FMOV) and exponents from the denormals to the
+/// largest (products that underflow leave a tiny non-zero result: the
+/// near-cancellation), full significands at exponents whose products lie
+/// next to the smallest normal (a residual that rounds to zero, with UFC
+/// and IXC), signed zeros, FMOV immediates; `genFma`'s words in
+/// between (product errors, edge values, FPCR, FPSR); FPSR with IXC set or
+/// clear before the FMA, read after half of them.
+fn genFmaZero(r: std.Random, out: []u32, pc: u64) usize {
+    const vreg = struct {
+        fn f(rr: std.Random) u32 {
+            return rr.uintLessThan(u32, 8);
+        }
+    }.f;
+    const vd = vreg(r);
+    const vn = vreg(r);
+    const vm = vreg(r);
+    const va = vreg(r);
+    const dbl = r.boolean();
+    const ftype: u32 = @as(u32, @intFromBool(dbl)) << 22;
+    const x9: u32 = 9;
+    switch (r.uintLessThan(u32, 12)) {
+        0, 1 => return genFma(r, out, pc),
+        2, 3, 4 => { // a short significand at an exponent from the whole range into Vd
+            const sign: u32 = r.uintLessThan(u32, 2) << 15;
+            if (dbl) {
+                const exps = [_]u32{ 0x000, 0x001, 0x002, 0x1ff, 0x200, 0x219, 0x21a, 0x21b, 0x243, 0x244, 0x245, 0x3fe, 0x3ff, 0x400, 0x401, 0x5b4, 0x5b5, 0x7fd, 0x7fe };
+                const e = exps[r.uintLessThan(usize, exps.len)];
+                out[0] = 0xd2e0_0000 | ((sign | (e << 4) | r.uintLessThan(u32, 16)) << 5) | x9; // movz x9, #top, lsl 48
+                out[1] = 0x9e67_0000 | (x9 << 5) | vd; // fmov dD, x9
+                return 2;
+            }
+            const exps = [_]u32{ 0x00, 0x01, 0x02, 0x3f, 0x40, 0x4a, 0x4b, 0x4c, 0x7e, 0x7f, 0x80, 0x81, 0xb3, 0xb4, 0xfd, 0xfe };
+            const e = exps[r.uintLessThan(usize, exps.len)];
+            out[0] = 0x52a0_0000 | ((sign | (e << 7) | (r.uintLessThan(u32, 16) << 3)) << 5) | x9; // movz w9, #top, lsl 16
+            out[1] = 0x1e27_0000 | (x9 << 5) | vd; // fmov sD, w9
+            return 2;
+        },
+        5 => { // a small exact value (FMOV immediate)
+            out[0] = 0x1e20_1000 | ftype | (r.uintLessThan(u32, 256) << 13) | vd;
+            return 1;
+        },
+        6 => { // FPSR: IXC or clear
+            out[0] = 0xd280_0000 | ((if (r.boolean()) @as(u32, 0) else 0x10) << 5) | x9;
+            out[1] = 0xd51b_4420 | x9; // msr fpsr, x9
+            return 2;
+        },
+        7 => { // a full significand at an exponent where two of them multiply to about the smallest normal
+            const sign: u32 = r.uintLessThan(u32, 2) << 15;
+            if (dbl) {
+                const exps = [_]u32{ 0x1f0, 0x1ff, 0x200, 0x210, 0x219, 0x21a, 0x21b, 0x21c, 0x230 };
+                const e = exps[r.uintLessThan(usize, exps.len)];
+                out[0] = 0xd2e0_0000 | ((sign | (e << 4) | r.uintLessThan(u32, 16)) << 5) | x9; // movz x9, #top, lsl 48
+                out[1] = 0xf2c0_0000 | (r.uintLessThan(u32, 65536) << 5) | x9; // movk x9, #r, lsl 32
+                out[2] = 0xf280_0000 | (r.uintLessThan(u32, 65536) << 5) | x9; // movk x9, #r
+                out[3] = 0x9e67_0000 | (x9 << 5) | vd; // fmov dD, x9
+                return 4;
+            }
+            const exps = [_]u32{ 0x38, 0x3f, 0x40, 0x45, 0x4a, 0x4b, 0x4c, 0x4d, 0x55 };
+            const e = exps[r.uintLessThan(usize, exps.len)];
+            out[0] = 0x52a0_0000 | ((sign | (e << 7) | r.uintLessThan(u32, 128)) << 5) | x9; // movz w9, #top, lsl 16
+            out[1] = 0x7280_0000 | (r.uintLessThan(u32, 65536) << 5) | x9; // movk w9, #r
+            out[2] = 0x1e27_0000 | (x9 << 5) | vd; // fmov sD, w9
+            return 3;
+        },
+        else => {},
+    }
+    // Va = Vn * Vm, negated at random, then one of the four forms.
+    var i: usize = 0;
+    out[i] = 0x1e20_0800 | ftype | (vm << 16) | (vn << 5) | va; // fmul
+    i += 1;
+    if (r.boolean()) {
+        out[i] = 0x1e21_4000 | ftype | (va << 5) | va; // fneg
+        i += 1;
+    }
+    out[i] = 0x1f00_0000 | ftype | (r.uintLessThan(u32, 2) << 21) | (vm << 16) | (r.uintLessThan(u32, 2) << 15) | (va << 10) | (vn << 5) | vd;
+    i += 1;
+    if (r.boolean()) {
+        out[i] = 0xd53b_4420 | kt.dst(r); // mrs xD, fpsr
+        i += 1;
+    }
+    return i;
+}
+
+test "a64 jit: generic, fused multiply-add with exact cancellations" {
+    try kt.kind(.generic, genFmaZero, .{ .rounds = 400, .words = 48 });
+    try kt.kind(.generic, genFmaZero, .{ .seed = 2, .rounds = 400, .words = 48 });
 }

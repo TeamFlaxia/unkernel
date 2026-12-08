@@ -17,7 +17,16 @@
 //   owns its size: the element's size (the window geometry wland applies)
 //   is copied into the WM window, plus the frame (keeping the edge a WM
 //   resize moved), and a size the WM gives it (its edges, the workspace
-//   shrinking) is asked of the app (requestResize). Snapped to a tile, the
+//   shrinking) is asked of the app (requestResize). The frame is measured
+//   (frameOf(): the window's box less its body's, as drawn), not assumed: a
+//   theme's title bar and borders are its own, and at a fractional device
+//   pixel ratio a 1 px border is rounded down to whole device pixels (at
+//   1.55, one: 0.65 CSS px). A frame taken too small would make the body
+//   larger than the app, which, asked for the body's size, would grow by
+//   the difference, and so on: a window growing by itself. While the WM window
+//   still has the size it took from the app (`synced`: no edge drag, no
+//   clamp since), a body that differs from the element is the frame's
+//   doing, never asked of the app. Snapped to a tile, the
 //   app is told it is tiled on the tile's outer sides, with the tile's size
 //   (setTiled; 0 edges when it leaves the tile), and the size it takes goes
 //   to wm.fitTile (drawn against the tile's outer side and corner) while its
@@ -128,6 +137,8 @@ interface Hosted {
 	body: { w: number; h: number } | null;
 	/** What contain() last set: the element's margins and the backdrop, as a key ("" nothing). */
 	fit: string;
+	/** The frame frameOf() last measured, and for which decoration, or null. */
+	frame: { deco: boolean; w: number; h: number } | null;
 }
 
 export interface Host {
@@ -162,10 +173,25 @@ function elementSize(el: HTMLElement): { w: number; h: number } | null {
 
 /** A length custom property of the root (style.css), px. */
 const cssPx = (name: string, or: number): number => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || or;
-/** The WM frame around a decorated window's element (Window.tsx: a 1 px border and the title bar, style.css --wm-title), CSS px; none around the others. */
+/** The page's own frame around a decorated window's element (Window.tsx: a 1 px border and the title bar, style.css --wm-title), CSS px; none around the others. What frameOf() falls back on before a window is drawn. */
 const chrome = (deco: boolean): { w: number; h: number } => (deco ? { w: 2, h: cssPx("--wm-title", 34) + 2 } : { w: 0, h: 0 });
 /** A WM window's own geometry's size less the frame: the element's size there. */
 const inner = (w: WmWindow, c: { w: number; h: number }) => ({ w: Math.max(1, w.w - c.w), h: Math.max(1, w.h - c.h) });
+
+/**
+ * The frame around a toplevel's element as its WM window draws it (`deco`: with the title bar, else frameless): the
+ * window's box less its body's, in whole px as the body's size is reported (wm.reportSize: clientWidth and
+ * clientHeight), so the element's size plus it gives that body back. Measured while the window is drawn floating
+ * with that frame (maximized and compact mode draw another, and a frame just changed is drawn at the next render),
+ * else the last such measure, else chrome(): the page's own frame (a theme's differs; see the top).
+ */
+function frameOf(h: Hosted, deco = h.deco): { w: number; h: number } {
+	const body = h.element.parentElement, win = body?.parentElement;
+	if (h.open && win && body.classList.contains("wm-body") && !win.hasAttribute("data-max") && win.dataset.frame === (deco ? "normal" : "none") && win.offsetWidth > 0) {
+		h.frame = { deco, w: win.offsetWidth - body.clientWidth, h: win.offsetHeight - body.clientHeight };
+	}
+	return h.frame?.deco === deco ? h.frame : chrome(deco);
+}
 
 /** A px length as wland writes it on its elements' styles (0 for anything else). */
 const px = (v: string): number => parseFloat(v) || 0;
@@ -263,13 +289,18 @@ export function createHost(popupRole: number): Host {
 	function sizing(h: Hosted, w: WmWindow | undefined, vw: ViewWindow | undefined): w is WmWindow {
 		return !!w && !!vw && h.open && !w.minimized && !w.maximized && !wm$.get().compact && !vw.maximized && !vw.fullscreen && !vw.minimized;
 	}
-	/** The WM window's body (the element's box) has this size: ask the app for it, unless it has it or was asked it. Not snapped (applyWm asks for tiles). */
+	/**
+	 * The WM window's body (the element's box) has this size: ask the app for it, unless it has it or was asked it. Not
+	 * snapped (applyWm asks for tiles). While the WM window has the size it took from the app (`synced`), a body of
+	 * another size is the frame's doing: the WM window takes the app's size again with the frame as drawn (appResized).
+	 */
 	function wmResized(h: Hosted, size: { w: number; h: number }): void {
 		if (!wl) return;
 		const w = wm.get(h.id);
 		if (!sizing(h, w, wl.view.window(h.conn, h.surface)) || w.snap) return;
 		const p = h.pending, cur = elementSize(h.element);
 		if (p ? p.w === size.w && p.h === size.h : cur && cur.w === size.w && cur.h === size.h) return;
+		if (!p && h.synced && w.w === h.synced.w && w.h === h.synced.h) return appResized(h);
 		asked(h, wl.engine.requestResize(h.conn, h.surface, size.w, size.h), size);
 	}
 	/** The app's window geometry changed (the element's size): the WM window takes it with the frame, keeping the edge its last resize moved. Not while a request is unanswered. */
@@ -277,7 +308,7 @@ export function createHost(popupRole: number): Host {
 		if (!wl || h.pending) return;
 		const w = wm.get(h.id), size = elementSize(h.element);
 		if (!sizing(h, w, wl.view.window(h.conn, h.surface)) || !size) return;
-		const c = chrome(h.deco), full = { w: size.w + c.w, h: size.h + c.h };
+		const c = frameOf(h), full = { w: size.w + c.w, h: size.h + c.h };
 		h.synced = full;
 		// Snapped: the size it took for its tile, drawn against the tile's outer side and corner; its own geometry stays.
 		if (w.snap) return void wm.fitTile(h.id, full);
@@ -382,7 +413,8 @@ export function createHost(popupRole: number): Host {
 		for (const h of byId.values()) {
 			const w = h.open ? s.windows.find((o) => o.id === h.id) : undefined;
 			if (!w) continue;
-			const vw = view.window(h.conn, h.surface), c = chrome(h.deco);
+			// The frame only where a size is asked (a layout read).
+			const vw = view.window(h.conn, h.surface), c = () => frameOf(h);
 			if (w.minimized !== h.wmMin) {
 				h.wmMin = w.minimized;
 				if (vw && vw.minimized !== w.minimized) (w.minimized ? wl.wm.minimize : wl.wm.restore)(h.conn, h.surface);
@@ -393,7 +425,7 @@ export function createHost(popupRole: number): Host {
 					h.wantMax = want;
 					if (vw && vw.maximized !== want) {
 						const token = engine.setMaximized(h.conn, h.surface, want);
-						if (!want) asked(h, token, inner(w, c));
+						if (!want) asked(h, token, inner(w, c()));
 					}
 				}
 			}
@@ -401,7 +433,7 @@ export function createHost(popupRole: number): Host {
 			if (h.drawnMax && !drawnMax) {
 				// Restored: the app goes back to its own size (wland's configure, answered by its next ack), which the
 				// WM window then takes; the WM's own geometry is not asked of it meanwhile.
-				const size = inner(w, c);
+				const size = inner(w, c());
 				if (h.pending) Object.assign(h.pending, size);
 				else h.pending = { token: -1, serial: -1, ...size };
 				h.anchorR = h.anchorB = false;
@@ -414,11 +446,11 @@ export function createHost(popupRole: number): Host {
 			if (tileKey !== h.tileKey && vw && !vw.fullscreen) {
 				h.tileKey = tileKey;
 				if (r) {
-					const size = { w: Math.max(1, r.w - c.w), h: Math.max(1, r.h - c.h) };
+					const f = c(), size = { w: Math.max(1, r.w - f.w), h: Math.max(1, r.h - f.h) };
 					asked(h, engine.setTiled(h.conn, h.surface, edges, size.w, size.h), size);
 				} else if (drawnMax) engine.setTiled(h.conn, h.surface, 0);
 				else {
-					const size = inner(w, c);
+					const size = inner(w, c());
 					asked(h, engine.setTiled(h.conn, h.surface, 0, size.w, size.h), size);
 				}
 			}
@@ -437,7 +469,7 @@ export function createHost(popupRole: number): Host {
 
 	// ---- wland's side: windows come and go, change title, decoration and state ------------
 	function openWindow(h: Hosted, w: ViewWindow): void {
-		const c = chrome(w.decorated);
+		const c = frameOf(h, w.decorated); // not drawn yet: the last frame measured, else the page's own
 		// Mapped maximized, its own size is not known yet: the WM's default until it is restored.
 		const own = !w.maximized && !w.fullscreen && elementSize(h.element);
 		const size = own ? { w: own.w + c.w, h: own.h + c.h } : { w: DEFAULT_W, h: DEFAULT_H };
@@ -463,7 +495,7 @@ export function createHost(popupRole: number): Host {
 	}
 	/** The app chose its decorations again: the WM window takes the frame or drops it, the element keeping its size. */
 	function redecorate(h: Hosted, deco: boolean): void {
-		const was = chrome(h.deco), now = chrome(deco), win = wm.get(h.id);
+		const was = frameOf(h), now = frameOf(h, deco), win = wm.get(h.id);
 		h.deco = deco;
 		h.synced = null;
 		wm.update(h.id, { frame: deco ? "normal" : "none" });
@@ -574,7 +606,7 @@ export function createHost(popupRole: number): Host {
 				ro: new ResizeObserver(() => { appResized(h); contain(h); }),
 				open: false, sig: "", deco: false, max: win.maximized, fs: win.fullscreen, min: win.minimized,
 				wmMin: false, wantMax: false, fsMax: false, synced: null, pending: null, tileKey: "",
-				g: { x: 0, y: 0, w: 0, h: 0 }, anchorR: false, anchorB: false, drawnMax: false, pos: null, body: null, fit: "?",
+				g: { x: 0, y: 0, w: 0, h: 0 }, anchorR: false, anchorB: false, drawnMax: false, pos: null, body: null, fit: "?", frame: null,
 			};
 			hosts.set(h.key, h);
 			byId.set(h.id, h);

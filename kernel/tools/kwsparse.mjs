@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import { gzipSync } from "node:zlib";
 import { isZeroBlock, kwsparseHeader, readKwsparse } from "../../js/core/kwsparse.ts";
-import { createImageFromKwsparse } from "../../js/node/disk.ts";
+import { createImageFromKwsparse, readAt } from "../../js/node/disk.ts";
 
 const BLOCK = 4096;
 
@@ -27,9 +27,10 @@ export function scanImage(path, blockSize = BLOCK) {
 		const chunk = new Uint8Array(1 << 20);
 		const indices = [], data = [];
 		for (let off = 0; off < size; off += chunk.length) {
-			const n = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - off), off);
-			for (let o = 0; o < n; o += blockSize) {
-				const blk = chunk.subarray(o, o + blockSize);
+			const part = chunk.subarray(0, size - off);
+			if (readAt(fd, part, off) !== part.length) throw new Error(`${path}: image truncated during scan`);
+			for (let o = 0; o < part.length; o += blockSize) {
+				const blk = part.subarray(o, o + blockSize);
 				if (isZeroBlock(blk)) continue;
 				indices.push((off + o) / blockSize);
 				data.push(blk.slice());

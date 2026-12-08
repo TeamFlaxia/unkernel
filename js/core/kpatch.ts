@@ -80,27 +80,45 @@ export async function applyKernelPatch(base: Uint8Array, patch: Uint8Array, { ve
 		ctrl[i * 3 + 2] = r.zig();
 	}
 	let addTotal = 0;
-	for (let i = 0; i < n; i++) addTotal += ctrl[i * 3]!;
-	const diff = new Uint8Array(addTotal);
-	for (let i = 0; i < addTotal;) {
-		i += r.uleb(); // zeros
-		const lit = r.uleb();
-		if (i + lit > addTotal) throw new Error("kernel patch: corrupt difference bytes");
-		diff.set(r.take(lit), i);
-		i += lit;
+	let copyTotal = 0;
+	for (let i = 0; i < n; i++) {
+		addTotal += ctrl[i * 3]!;
+		copyTotal += ctrl[i * 3 + 1]!;
 	}
-	const extra = r.u8.subarray(r.p);
+	// The extra bytes are the tail of the patch. Read the difference runs
+	// directly while walking the controls, without a full-size diff buffer.
+	const extraStart = patch.length - copyTotal;
+	if (extraStart < r.p) throw new Error("kernel patch: corrupt extra bytes");
 	const out = new Uint8Array(h.targetLength);
-	let o = 0, op = 0, dp = 0, ep = 0;
+	let o = 0, op = 0, dp = 0, ep = extraStart;
+	let diffAt = 0, literalEnd = r.p;
 	for (let i = 0; i < n; i++) {
 		const add = ctrl[i * 3]!, copy = ctrl[i * 3 + 1]!, seek = ctrl[i * 3 + 2]!;
 		if (o + add + copy > out.length || op < 0 || op + add > src.length) throw new Error("kernel patch: corrupt control");
-		for (let k = 0; k < add; k++) out[o + k] = src[op + k]! + diff[dp + k]!;
-		o += add; op += add; dp += add;
-		out.set(extra.subarray(ep, ep + copy), o);
+		out.set(src.subarray(op, op + add), o);
+		// A run can continue across control entries.
+		const end = dp + add;
+		while (diffAt < end) {
+			if (r.p === literalEnd) {
+				diffAt += r.uleb();
+				const lit = r.uleb();
+				literalEnd = r.p + lit;
+				if (diffAt + lit > addTotal) throw new Error("kernel patch: corrupt difference bytes");
+				if (literalEnd > extraStart) throw new Error("kernel patch: truncated (its difference runs reach into the extra bytes at its end)");
+			}
+			const changed = Math.min(end - diffAt, literalEnd - r.p);
+			if (changed <= 0) continue;
+			const at = o + (diffAt - dp);
+			for (let k = 0; k < changed; k++) out[at + k] = out[at + k]! + patch[r.p + k]!;
+			diffAt += changed;
+			r.p += changed;
+		}
+		o += add; op += add; dp = end;
+		out.set(patch.subarray(ep, ep + copy), o);
 		o += copy; ep += copy;
 		op += seek;
 	}
+	if (r.p !== extraStart) throw new Error("kernel patch: bytes left between its difference runs and its extra bytes (padded?)");
 	if (o !== out.length) throw new Error("kernel patch: short output");
 	if (subtle && !equal(new Uint8Array(await subtle.digest("SHA-256", out)), h.targetSha256))
 		throw new Error("kernel patch: the result does not match the patch's hash");

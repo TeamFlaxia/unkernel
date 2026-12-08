@@ -9,9 +9,12 @@
 //   moves); a double click or double tap on it maximizes or restores it.
 //   Presses on the chrome never move the keyboard focus (mousedown is
 //   cancelled), so the terminal under a title bar click keeps it.
-// - titleContent (an app's own, such as the Terminal windows' tab strip)
-//   takes the title's place in the title bar and in the compact strip; the
-//   part of the bar it leaves free still moves the window.
+// - The title bar is a part a desktop theme may replace (themes/types.ts
+//   WindowTitle); WindowTitle below is the page's own.
+// - titleContent (an app's tab strip, the Terminal windows') takes the
+//   title's place in the title bar and in the compact strip; the part of
+//   the bar it leaves free still moves the window. A theme's title bar may
+//   put it elsewhere (themes/types.ts WindowTitleProps).
 // - resizable false (wm.ts): a fixed size: no edges, no maximize button,
 //   and a double click on the title bar does nothing.
 // - frame "none": no title bar (the app draws its own decorations and calls
@@ -42,6 +45,7 @@
 // - Coarse pointers get a taller title bar, wider buttons and wider edges
 //   (style.css: --wm-title, --wm-edge).
 import { memo, useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useTheme, type WindowTitleProps } from "../themes/index.ts";
 import { snapGeom, wm, type Edge, type WmWindow } from "../wm.ts";
 import { windowFx, windowGone, type FxState } from "../wmfx.ts";
 import { CloseIcon, MaxIcon, MetaIcon, MinIcon, UnmaxIcon } from "./icons.tsx";
@@ -108,6 +112,35 @@ function Body({ win }: { win: WmWindow }) {
 	);
 }
 
+/** The page's own title bar (a desktop theme may draw another: themes/types.ts WindowTitle). */
+export function WindowTitle({ win, compact, fixed, closable, onTitleDown }: WindowTitleProps) {
+	return compact ? (
+		<header className="wm-strip flex flex-none items-center gap-2 pl-3 select-none" onMouseDown={keepFocus}>
+			<span className="flex text-faint"><MetaIcon meta={win.meta} size={13} /></span>
+			{win.titleContent
+				? <div className="flex h-full min-w-0 flex-1 items-center">{win.titleContent}</div>
+				: <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">{win.title}</span>}
+			{closable && <TitleButton label={`Close ${win.title}`} danger onClick={() => wm.close(win.id)}><CloseIcon size={14} /></TitleButton>}
+		</header>
+	) : (
+		<header className="wm-title flex flex-none touch-none items-center gap-2 pr-1 pl-3 select-none" onPointerDown={onTitleDown} onMouseDown={keepFocus}>
+			<span className="flex text-faint"><MetaIcon meta={win.meta} size={13} /></span>
+			{win.titleContent
+				? <div className="flex h-full min-w-0 flex-1 items-center">{win.titleContent}</div>
+				: <span className="wm-name min-w-0 flex-1 truncate text-[12.5px]">{win.title}</span>}
+			<div className="flex h-full items-center gap-0.5 py-1">
+				<TitleButton label="Minimize" onClick={() => wm.minimize(win.id)}><MinIcon size={14} /></TitleButton>
+				{!fixed && (
+					<TitleButton label={win.maximized ? "Restore" : "Maximize"} onClick={() => wm.maximize(win.id)}>
+						{win.maximized ? <UnmaxIcon size={13} /> : <MaxIcon size={13} />}
+					</TitleButton>
+				)}
+				{closable && <TitleButton label="Close" danger onClick={() => wm.close(win.id)}><CloseIcon size={14} /></TitleButton>}
+			</div>
+		</header>
+	);
+}
+
 export const Window = memo(function Window({ win, z, focused, visible, closing = false, compact, area }: {
 	win: WmWindow; z: number; focused: boolean; visible: boolean; closing?: boolean; compact: boolean; area: { w: number; h: number };
 }) {
@@ -117,6 +150,7 @@ export const Window = memo(function Window({ win, z, focused, visible, closing =
 	const fixed = win.resizable === false;
 	const free = !max && !fixed;
 	const closable = win.closable !== false;
+	const Title = useTheme().parts.WindowTitle ?? WindowTitle;
 	const lastTap = useRef({ t: 0, x: 0, y: 0 });
 	// A press anywhere in the window raises and focuses it. A native listener on the element, not React's
 	// onPointerDownCapture: content rendered through a portal (Settings, System) bubbles in React to where
@@ -160,31 +194,7 @@ export const Window = memo(function Window({ win, z, focused, visible, closing =
 			className="wm-win absolute flex flex-col"
 			style={{ left: g.x, top: g.y, width: g.w, height: g.h, zIndex: z }}
 		>
-			{chrome && (compact ? (
-				<header className="wm-strip flex flex-none items-center gap-2 pl-3 select-none" onMouseDown={keepFocus}>
-					<span className="flex text-faint"><MetaIcon meta={win.meta} size={13} /></span>
-					{win.titleContent
-						? <div className="flex h-full min-w-0 flex-1 items-center">{win.titleContent}</div>
-						: <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">{win.title}</span>}
-					{closable && <TitleButton label={`Close ${win.title}`} danger onClick={() => wm.close(win.id)}><CloseIcon size={14} /></TitleButton>}
-				</header>
-			) : (
-				<header className="wm-title flex flex-none touch-none items-center gap-2 pr-1 pl-3 select-none" onPointerDown={onTitleDown} onMouseDown={keepFocus}>
-					<span className="flex text-faint"><MetaIcon meta={win.meta} size={13} /></span>
-					{win.titleContent
-						? <div className="flex h-full min-w-0 flex-1 items-center">{win.titleContent}</div>
-						: <span className="wm-name min-w-0 flex-1 truncate text-[12.5px]">{win.title}</span>}
-					<div className="flex h-full items-center gap-0.5 py-1">
-						<TitleButton label="Minimize" onClick={() => wm.minimize(win.id)}><MinIcon size={14} /></TitleButton>
-						{!fixed && (
-							<TitleButton label={win.maximized ? "Restore" : "Maximize"} onClick={() => wm.maximize(win.id)}>
-								{win.maximized ? <UnmaxIcon size={13} /> : <MaxIcon size={13} />}
-							</TitleButton>
-						)}
-						{closable && <TitleButton label="Close" danger onClick={() => wm.close(win.id)}><CloseIcon size={14} /></TitleButton>}
-					</div>
-				</header>
-			))}
+			{chrome && <Title win={win} focused={focused} compact={compact} fixed={fixed} closable={closable} onTitleDown={onTitleDown} />}
 			<Body win={win} />
 			{free && EDGES.map((edge) => (
 				<div key={edge} aria-hidden="true" className={`wm-edge wm-edge-${edge}`} onMouseDown={keepFocus}

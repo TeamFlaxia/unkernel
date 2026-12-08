@@ -43,7 +43,7 @@ changes.
 diff --git a/fs/9p/v9fs.c b/fs/9p/v9fs.c
 --- a/fs/9p/v9fs.c
 +++ b/fs/9p/v9fs.c
-@@ -42,7 +42,7 @@ enum {
+@@ -43,7 +43,7 @@ enum {
  	 * source if we rejected it as EINVAL */
  	Opt_source,
  	/* Options that take integer arguments */
@@ -52,7 +52,7 @@ diff --git a/fs/9p/v9fs.c b/fs/9p/v9fs.c
  	/* String options */
  	Opt_uname, Opt_remotename, Opt_cache, Opt_cachetag,
  	/* Options that take no arguments */
-@@ -97,6 +97,7 @@ const struct fs_parameter_spec v9fs_param_spec[] = {
+@@ -98,6 +98,7 @@ const struct fs_parameter_spec v9fs_param_spec[] = {
  	fsparam_flag	("posixacl",	Opt_posixacl),
  	fsparam_u32	("locktimeout",	Opt_locktimeout),
  	fsparam_s32	("negtimeout",	Opt_negtimeout),
@@ -60,7 +60,7 @@ diff --git a/fs/9p/v9fs.c b/fs/9p/v9fs.c
  
  	/* client options */
  	fsparam_u32	("msize",	Opt_msize),
-@@ -166,6 +167,8 @@ int v9fs_show_options(struct seq_file *m, struct dentry *root)
+@@ -167,6 +168,8 @@ int v9fs_show_options(struct seq_file *m, struct dentry *root)
  	if (v9ses->flags & V9FS_NDENTRY_TIMEOUT_SET)
  		seq_printf(m, ",negtimeout=%d",
  			   (int)v9ses->ndentry_timeout_ms);
@@ -69,7 +69,7 @@ diff --git a/fs/9p/v9fs.c b/fs/9p/v9fs.c
  	if (strcmp(v9ses->uname, V9FS_DEFUSER) != 0)
  		seq_printf(m, ",uname=%s", v9ses->uname);
  	if (strcmp(v9ses->aname, V9FS_DEFANAME) != 0)
-@@ -354,6 +357,10 @@ int v9fs_parse_param(struct fs_context *fc, struct fs_parameter *param)
+@@ -355,6 +358,10 @@ int v9fs_parse_param(struct fs_context *fc, struct fs_parameter *param)
  		}
  		break;
  
@@ -80,7 +80,7 @@ diff --git a/fs/9p/v9fs.c b/fs/9p/v9fs.c
  	/* Options for client */
  	case Opt_msize:
  		if (result.uint_32 < 4096) {
-@@ -444,6 +451,18 @@ static void v9fs_apply_options(struct v9fs_session_info *v9ses,
+@@ -445,6 +452,18 @@ static void v9fs_apply_options(struct v9fs_session_info *v9ses,
  	v9ses->uid = ctx->session_opts.uid;
  	v9ses->session_lock_timeout = ctx->session_opts.session_lock_timeout;
  	v9ses->ndentry_timeout_ms = ctx->session_opts.ndentry_timeout_ms;
@@ -102,7 +102,7 @@ diff --git a/fs/9p/v9fs.c b/fs/9p/v9fs.c
 diff --git a/fs/9p/v9fs.h b/fs/9p/v9fs.h
 --- a/fs/9p/v9fs.h
 +++ b/fs/9p/v9fs.h
-@@ -106,6 +106,8 @@ enum p9_cache_bits {
+@@ -116,6 +116,8 @@ enum p9_cache_bits {
   * @clnt: reference to 9P network client instantiated for this session
   * @slist: reference to list of registered 9p sessions
   * @ndentry_timeout_ms: Negative dentry caching retention time
@@ -111,7 +111,7 @@ diff --git a/fs/9p/v9fs.h b/fs/9p/v9fs.h
   *
   * This structure holds state for each session instance established during
   * a sys_mount() .
-@@ -122,6 +124,7 @@ struct v9fs_session_info {
+@@ -132,6 +134,7 @@ struct v9fs_session_info {
  	unsigned int afid;
  	unsigned int cache;
  	unsigned int ndentry_timeout_ms;
@@ -119,7 +119,7 @@ diff --git a/fs/9p/v9fs.h b/fs/9p/v9fs.h
  #ifdef CONFIG_9P_FSCACHE
  	char *cachetag;
  	struct fscache_volume *fscache;
-@@ -149,6 +152,7 @@ struct v9fs_inode {
+@@ -159,6 +162,7 @@ struct v9fs_inode {
  	struct netfs_inode netfs; /* Netfslib context and vfs inode */
  	struct p9_qid qid;
  	unsigned int cache_validity;
@@ -172,7 +172,7 @@ diff --git a/fs/9p/vfs_inode.c b/fs/9p/vfs_inode.c
 diff --git a/fs/9p/vfs_inode_dotl.c b/fs/9p/vfs_inode_dotl.c
 --- a/fs/9p/vfs_inode_dotl.c
 +++ b/fs/9p/vfs_inode_dotl.c
-@@ -427,6 +427,17 @@ v9fs_vfs_getattr_dotl(struct mnt_idmap *idmap,
+@@ -447,6 +447,17 @@ v9fs_vfs_getattr_dotl(struct mnt_idmap *idmap,
  	p9_debug(P9_DEBUG_VFS, "dentry: %p\n", dentry);
  	v9ses = v9fs_dentry2v9ses(dentry);
  	if (v9ses->cache & (CACHE_META|CACHE_LOOSE)) {
@@ -190,7 +190,7 @@ diff --git a/fs/9p/vfs_inode_dotl.c b/fs/9p/vfs_inode_dotl.c
  		generic_fillattr(&nop_mnt_idmap, request_mask, inode, stat);
  		return 0;
  	} else if (v9ses->cache) {
-@@ -679,6 +690,8 @@ v9fs_stat2inode_dotl(struct p9_stat_dotl *stat, struct inode *inode,
+@@ -699,6 +710,8 @@ v9fs_stat2inode_dotl(struct p9_stat_dotl *stat, struct inode *inode,
  	 * because the inode structure does not have fields for them.
  	 */
  	v9inode->cache_validity &= ~V9FS_INO_INVALID_ATTR;
@@ -199,7 +199,7 @@ diff --git a/fs/9p/vfs_inode_dotl.c b/fs/9p/vfs_inode_dotl.c
  }
  
  static int
-@@ -932,20 +945,33 @@ v9fs_vfs_get_link_dotl(struct dentry *dentry,
+@@ -952,20 +965,33 @@ v9fs_vfs_get_link_dotl(struct dentry *dentry,
  
  int v9fs_refresh_inode_dotl(struct p9_fid *fid, struct inode *inode)
  {
@@ -235,7 +235,7 @@ diff --git a/fs/9p/vfs_inode_dotl.c b/fs/9p/vfs_inode_dotl.c
  	/*
  	 * We don't want to refresh inode->i_size,
  	 * because we may have cached data
-@@ -953,6 +979,10 @@ int v9fs_refresh_inode_dotl(struct p9_fid *fid, struct inode *inode)
+@@ -973,6 +999,10 @@ int v9fs_refresh_inode_dotl(struct p9_fid *fid, struct inode *inode)
  	flags = (v9ses->cache & CACHE_LOOSE) ?
  		V9FS_STAT2INODE_KEEP_ISIZE : 0;
  	v9fs_stat2inode_dotl(st, inode, flags);

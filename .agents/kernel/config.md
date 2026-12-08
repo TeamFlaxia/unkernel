@@ -96,6 +96,21 @@
   less RAM available at boot at 2 GiB (2026-11-29). Measured on the same
   base and off: UDF_FS +94 KB lowered (+37 KB gzip), HFSPLUS_FS +118 KB
   (+47 KB), NTFS3_FS +229 KB (+96 KB; ntfs-3g runs on FUSE).
+- FS_VERITY (CRYPTO_HASH_INFO and the SHA-512 library follow; the SHA-256
+  one was already in): files with fs-verity on ext4, the only file system
+  here that has it (not erofs, tmpfs or 9p; overlayfs's `verity=`, which
+  composefs uses, checks a data layer's files with it: untested). Without
+  it such a file does not open (EOPNOTSUPP), as in composefs object stores
+  (bootc) and on Android. On an ext4 image made with `mkfs.ext4 -b 4096
+  -O verity` (the Merkle tree block may not exceed the fs block),
+  FS_IOC_ENABLE_VERITY, FS_IOC_MEASURE_VERITY (the digest matches one
+  computed on the host), reading the file back and EPERM for opening it
+  to write work, on 1 and 2 CPUs. The data disk's template is made
+  without the `verity` feature (`tune2fs -O verity` adds it). The UP `vmlinux32.wasm` grows 32,700
+  bytes, +13,798 gzip -n -9; the SMP one 32,880 bytes, +12,613 gzip; the
+  minimum of `env.memory` and the imports are unchanged, the boot
+  `Memory:` line at 2 GiB 4 KiB less on UP and the same on SMP
+  (2026-12-08, LLVM 22.1.8 and Binaryen 133).
 - kwcam (devices.md): MEDIA_SUPPORT, MEDIA_SUPPORT_FILTER with every
   media category off and MEDIA_SUBDRV_AUTOSELECT off, VIDEO_KWCAM (which
   selects VIDEO_DEV and VIDEOBUF2_DMA_CONTIG): the V4L2 core, videobuf2 and
@@ -128,6 +143,17 @@
   (`wasm_driver_usb_*`) (2026-11-29, LLVM 22.1.8 and Binaryen 133). Of the
   objects, usbcore is about 257 KB, the four serial drivers with
   usbserial 126 KB, kwusb 15 KB.
+- kwsnd's PCM timer: SND_PCM_TIMER (SND_TIMER follows), which alsa-lib's
+  dmix waits on, so that several programs share the card without a sound
+  server: two `aplay` through a dmix of hw:0,0 play at once and the host
+  gets them mixed, where a second open of hw:0,0 is EBUSY (on 1 and 2
+  CPUs). The guest's ALSA configuration has to name dmix: alsa-lib has no
+  card file for kwsnd, so its default is a plug over hw:0,0, and dmix's
+  `ipc_gid` must be a group that exists. kwtest's `sound timer:` check
+  (`/dev/snd/timer`). The UP `vmlinux32.wasm` grows 22,022 bytes, +8,916
+  gzip -n -9; the SMP one 22,476 bytes, +7,567 gzip; the minimum of
+  `env.memory`, the imports and the boot `Memory:` line at 2 GiB are
+  unchanged (2026-12-08, LLVM 22.1.8 and Binaryen 133).
 - COREDUMP (ELF_CORE follows): the notes come from the ptrace regsets
   (`CORE_DUMP_USE_REGSET`, as arm64), so `gdb prog core` works; +23.5 KB
   lowered (8,553,809 to 8,577,327 bytes), +9.1 KB gzip, +25 KB wasm64,
@@ -159,6 +185,75 @@
   load, attach, query, deny and detach, the conntrack table, a VXLAN link
   (2026-11-30, LLVM 22.1.8 and Binaryen 133). Runtime cost (memcg
   charging) is not measured.
+- A host firewall, in `kw_smp.config` only, beside the Kubernetes node's
+  iptables options (ufw's rules use REJECT too, which the UP kernel does
+  not have): NFT_LIMIT and NETFILTER_XT_TARGET_LOG (NF_LOG_SYSLOG
+  follows), what ufw's stock rules ask for beyond those. iptables-nft
+  1.8.11 turns `-m limit` into nft's limit, so without NFT_LIMIT
+  `before.rules` does not load (NETFILTER_XT_MATCH_LIMIT is not needed:
+  without it iptables warns and the rule loads); without the LOG target
+  `user.rules` does not. The SMP `vmlinux32.wasm` grows 19,349 bytes
+  (10,292,337 to 10,311,686), +5,932 gzip -n -9, the minimum of
+  `env.memory` stays 184 pages, no new imports, the same `Memory:` line
+  at boot; the bundle's SMP patch grows 17,666 bytes (+7,494 gzip).
+  Checked on 2 CPUs with Debian 13's ufw 0.36.2 and its rule files as
+  shipped: `ufw --force enable` exits 0, a connection from a veth peer is
+  dropped and logged (`[UFW BLOCK]`), and passes after `ufw allow`. The
+  guest needs one setting for that, because the kernel has no IPv6:
+  `update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy`
+  (`ip6tables-nft -L` succeeds without IPv6, so ufw goes on to load ip6
+  rules and fails; the legacy one fails, and ufw skips IPv6). `ufw limit`
+  rules are skipped: they need NETFILTER_XT_MATCH_RECENT (+4,167 gzip),
+  which is off (2026-12-03, LLVM 22.1.8 and Binaryen 133).
+- percpu-km's SMP chunks (smp.md), in the SMP kernel only, so the UP
+  kernel stays as it is: MEMORY_ISOLATION, which the km-on-SMP patch
+  selects for `NEED_PER_CPU_KM` with SMP, VMALLOC_FLAT and COMPACTION,
+  CONTIG_ALLOC, which follows (`alloc_contig_pages()`), and
+  `PAGE_BLOCK_MAX_ORDER=6` in `kw_smp.config`: pageblocks of 256 KiB
+  instead of 4 MiB. `kw_smp.config` also lists `CONTIG_ALLOC=y`: without
+  it the new code builds to empty stubs, so the build stops there if the
+  select ever stops turning it on. Range isolation refuses a range when
+  an unmovable page lies anywhere in its pageblocks
+  (mm/page_isolation.c), and an unmovable allocation that falls back to
+  a movable pageblock claims the whole block only when half of it is free
+  or alike (mm/page_alloc.c). So with the page cache filling RAM and
+  4 MiB blocks, slab and page-table pages land in every block and no
+  chunk can be isolated; 256 KiB blocks keep them grouped. With the
+  km-on-SMP code they serve, the SMP `vmlinux32.wasm` grows 12,443 bytes
+  (10,374,807 to 10,387,250; the pageblock line alone 1,342), the UP one
+  not at all, and the bundle 20,566 bytes (13,220,608 to 13,241,174),
+  +9,011 gzip -9 (5,007,360 to 5,016,371). MemTotal after boot is 8 kB
+  lower at 2 GiB (2026-12-07, against main 7b3d700: Linux 7.3.8, LLVM
+  22.1.8). A chunk taken this way costs a scan for a range, which holds
+  the zone lock with interrupts off, a drain of every CPU's page lists
+  and the migration of the range's pages, outside `pcpu_alloc_mutex`. In
+  a debug build of this code (2026-12-04, smp.md's load at 4 to 16 CPUs,
+  5 runs) the spare chunk was ready 0.8 to 1.8 ms on average after an
+  allocation took the last free one, and 54 ms at most; a scan that found
+  no range in the whole zone took under 1 ms. The spare chunk is held
+  from boot: 256 KiB, 512 KiB and 1 MiB at 4, 8 and 16 CPUs. With 4 MiB
+  blocks and the same code (2026-12-07, smp.md's load, 3 runs each), the
+  runs with files stopped at 205 to 278 pods at 4, 8 and 16 CPUs, and the
+  raw disk made 1500 at 4 and 8 CPUs and 1078 and 1179 at 16 (the third
+  run lost fork). Both sizes ended with as much memory in Unmovable
+  blocks: 1.8 to 1.9 GiB on the raw disk, whose page cache is itself
+  unmovable, and with files 0.07 to 0.23 MiB per pod made (256 KiB)
+  against 0.09 to 0.23 MiB (4 MiB). Other large allocations are not
+  measured (THP is off).
+- Landlock with the LSM framework (SECURITY, SECURITY_LANDLOCK; the
+  `.config` gains SECURITY_PATH, SECURITY_NETWORK and INTEGRITY with them,
+  and LSM keeps its default list, of which only landlock is built): sandbox
+  runtimes that confine their own workloads need it, such as OpenShell's
+  `openshell-sandbox`, which requires ABI 3 or later; with it, that
+  runtime's `capability-probe` qualifies in the guest (Landlock, seccomp
+  user notification with ADDFD, task memory, socket confinement). kwtest's
+  `landlock:` check. The UP `vmlinux32.wasm` grows 81,557 bytes, +25,316
+  gzip -n -9, one Wasm page to the minimum of `env.memory` (174 to 175),
+  36 KiB less in the boot `Memory:` line at 2 GiB; the SMP one 80,933
+  bytes, +26,988 gzip, its minimum unchanged (184); no new imports
+  (2026-12-08, LLVM 22.1.8 and Binaryen 133).
+  Runtime cost (the LSM hooks Landlock registers run without a ruleset
+  too) is not measured.
 - `FRAME_WARN=3072`: clang's wasm backend gives each variadic call its own
   16-byte stack slot (`snmp_seq_show` 2304 bytes, all others under 1024).
   The kernel builds without warnings; keep it that way.

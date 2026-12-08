@@ -1,0 +1,701 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (C) 2026 Pooya Parsa <pooya@pi0.io> */
+/* The KDE Plasma desktop theme: every rule under :root[data-desktop="kde"]
+   (themes/types.ts). Plasma 6 in Breeze: Breeze Dark under the page's dark
+   colour theme, Breeze (light) under its light one (data-theme). In order:
+   the font, the Breeze palette (breeze/colors) and the page's tokens set
+   from it, the wallpaper, Breeze's window decoration (Titlebar.tsx), the
+   panel (Panel.tsx, Tray.tsx, Clock.tsx), the Plasma style's popups (the
+   applets' and the Control Center's, menus, the panel's tooltips), Kickoff
+   (Kickoff.tsx), then the page's own parts kept: buttons, fields, alerts,
+   the toast, the system apps, the shortcuts HUD, the snap preview, and
+   compact mode. Sizes follow Breeze's metrics and Kirigami's units
+   (gridUnit 18, smallSpacing 4, largeSpacing 8, icons 16, 22, 32, 48). */
+
+/* Noto Sans, Plasma's default font (OFL, NOTICE.md): only fetched while a rule here uses it. */
+@font-face {
+	font-family: "KDE Noto Sans";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 900;
+	src: url("./assets/fonts/noto-sans-latin-wght-normal.woff2") format("woff2");
+	unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ---- the palette (Breeze Dark; Breeze below) and the page's tokens ---------- */
+:root[data-desktop="kde"] {
+	--k-window: #202326;
+	--k-window-alt: #292c30;
+	--k-view: #141618;
+	--k-view-alt: #1d1f22;
+	--k-button: #292c30;
+	--k-header: #292c30;
+	--k-header-inactive: #202326;
+	--k-text: #fcfcfc;
+	--k-text-inactive: #a1a9b1;
+	--k-highlight: #3daee9;
+	--k-highlight-text: #fcfcfc;
+	--k-link: #1d99f3;
+	--k-negative: #da4453;
+	--k-neutral: #f67400;
+	--k-positive: #27ae60;
+	--k-tooltip: #292c30;
+	/* Breeze's frame and separator colour: the window's mixed 20 % toward its text (KColorScheme::frameContrast). */
+	--k-frame: #4c4e51;
+	--k-outline: #535659;
+	--k-outline-inactive: #4c4e51;
+	/* The Plasma style's translucent surfaces (panel, popups) and their shadow. */
+	--k-surface: color-mix(in srgb, var(--k-window) 88%, transparent);
+	--k-surface-blur: blur(20px) saturate(1.4);
+	--k-surface-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 4px 16px rgb(0 0 0 / 42%);
+	--k-close-hover: #ff98a2;
+
+	--font-sans: "KDE Noto Sans", "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--color-bg: var(--k-view);
+	--color-surface: var(--k-window);
+	--color-hover: #2a2e32;
+	--color-line: #34373b;
+	--color-line-strong: var(--k-frame);
+	--color-fg: var(--k-text);
+	--color-muted: var(--k-text-inactive);
+	--color-faint: #868d94;
+	--color-ok: var(--k-positive);
+	--color-warn: var(--k-neutral);
+	--color-err: var(--k-negative);
+	--color-off: #7f8c8d;
+	--color-accent: var(--k-highlight);
+	--color-ink: #fff;
+
+	/* No top bar: the workspace reaches the page's top (compact mode has the page's, below). */
+	--tb-space: 0px;
+	/* The panel: 46 px, floating 8 px off the page's edges (Panel.tsx). */
+	--dock-h: 54px;
+	/* Breeze's title bar: max(the font's height, a 20 px button) plus 2 x 4 px. */
+	--wm-title: 28px;
+	--wm-btn: 20px;
+	--popover-bg: var(--k-surface);
+	--popover-blur: var(--k-surface-blur);
+	--popover-border: rgb(255 255 255 / 9%);
+	--popover-shadow: 0 4px 16px rgb(0 0 0 / 42%);
+	--alert-bg: var(--k-window);
+	--alert-border: var(--k-frame);
+	--alert-shadow: 0 12px 48px rgb(0 0 0 / 60%), 0 6px 24px rgb(0 0 0 / 20%);
+	--alert-dim: rgb(0 0 0 / 30%);
+	--hud-bg: color-mix(in srgb, var(--k-window) 94%, transparent);
+	--hud-shadow: var(--k-surface-shadow);
+	--wm-border: var(--k-outline-inactive);
+	--wm-border-focus: var(--k-outline);
+	/* Breeze's large shadow, half as strong for an inactive window. */
+	--wm-shadow: 0 12px 48px rgb(0 0 0 / 30%), 0 6px 24px rgb(0 0 0 / 10%);
+	--wm-shadow-focus: 0 12px 48px rgb(0 0 0 / 60%), 0 6px 24px rgb(0 0 0 / 20%);
+	--wm-title-bg: var(--k-header-inactive);
+	--wm-title-bg-focus: var(--k-header);
+	--wm-title-line: color-mix(in srgb, var(--k-frame) 60%, transparent);
+	--launcher-dim: rgb(0 0 0 / 40%);
+}
+:root[data-desktop="kde"][data-theme="light"] {
+	--k-window: #eff0f1;
+	--k-window-alt: #e3e5e7;
+	--k-view: #ffffff;
+	--k-view-alt: #f7f7f7;
+	--k-button: #fcfcfc;
+	--k-header: #dee0e2;
+	--k-header-inactive: #eff0f1;
+	--k-text: #232629;
+	--k-text-inactive: #707d8a;
+	--k-highlight-text: #ffffff;
+	--k-link: #2980b9;
+	--k-tooltip: #f7f7f7;
+	--k-frame: #c6c8c9;
+	--k-outline: #b9bbbd;
+	--k-outline-inactive: #c6c8c9;
+	--k-surface-shadow: 0 0 0 1px rgb(0 0 0 / 12%), 0 4px 16px rgb(0 0 0 / 22%);
+
+	--color-hover: #e3e5e7;
+	--color-line: #d9dadc;
+	--color-faint: #6c7781;
+	--color-off: #7f8c8d;
+	--color-ink: #000;
+	--popover-border: rgb(0 0 0 / 12%);
+	--popover-shadow: 0 4px 16px rgb(0 0 0 / 22%);
+	--alert-shadow: 0 12px 48px rgb(0 0 0 / 40%), 0 6px 24px rgb(0 0 0 / 14%);
+	--alert-dim: rgb(0 0 0 / 16%);
+	--wm-shadow: 0 12px 48px rgb(0 0 0 / 22%), 0 6px 24px rgb(0 0 0 / 8%);
+	--wm-shadow-focus: 0 12px 48px rgb(0 0 0 / 44%), 0 6px 24px rgb(0 0 0 / 15%);
+	--launcher-dim: rgb(0 0 0 / 20%);
+}
+@media (pointer: coarse) {
+	:root[data-desktop="kde"] { --wm-title: 36px; }
+}
+/* Compact mode has the page's top bar and Dock (index.tsx). */
+:root[data-desktop="kde"]:has(#app.compact) { --tb-space: var(--tb-h); --dock-h: 46px; }
+:root[data-desktop="kde"].kb { --tb-space: 0px; }
+
+:root[data-desktop="kde"] {
+	& body { font-size: 13.33px; }
+	/* Breeze's focus: the highlight colour, a 1 px ring. */
+	& :focus-visible { outline: 1px solid var(--k-highlight); outline-offset: 1px; }
+	/* The chrome's text in the body font, as Plasma's (the terminals and logs keep the mono face). */
+	& :is([role="menu"], [data-tb-pop], #launcher, #dock, #kde-tip, .alert, .toast, .hud-panel, .wm-title, .dock-stack) { --font-mono: var(--font-sans); }
+	& ::selection { background: color-mix(in srgb, var(--k-highlight) 45%, transparent); }
+}
+
+/* ---- the wallpaper ------------------------------------------------------------
+   The Default wallpaper (Settings, Desktop) is Plasma 6.8's Next, "Hanabi",
+   in its light or dark version after the colour theme; no mark on it. */
+:root[data-desktop="kde"] {
+	& #app, & .wallpaper > .wp-default { background: #232045 url("./assets/wallpaper/hanabi-dark.webp") center / cover no-repeat; }
+	& #desktop { background: none; }
+	/* Its thumbnail in Settings, Desktop (DesktopSettings.tsx: an inline style, the page's gradient and mark). */
+	& button[aria-label="Default"] > span:first-child { background: #232045 url("./assets/wallpaper/hanabi-dark.webp") center / cover no-repeat !important; }
+}
+:root[data-desktop="kde"][data-theme="light"] {
+	& #app, & .wallpaper > .wp-default { background: #b9c7e8 url("./assets/wallpaper/hanabi-light.webp") center / cover no-repeat; }
+	& button[aria-label="Default"] > span:first-child { background: #b9c7e8 url("./assets/wallpaper/hanabi-light.webp") center / cover no-repeat !important; }
+}
+
+/* ---- windows: Breeze's decoration ------------------------------------------- */
+:root[data-desktop="kde"] {
+	& .wm-win { border-color: var(--wm-border); border-radius: 5px; box-shadow: var(--wm-shadow); transition: background-color .18s, box-shadow .1s ease-out; }
+	& .wm-win[data-focused] { border-color: var(--wm-border-focus); box-shadow: var(--wm-shadow-focus); }
+	& .wm-win[data-max] { border-color: transparent; border-width: 0; border-radius: 0; box-shadow: none; }
+	& .wm-body { border-radius: 0 0 4px 4px; }
+	& .wm-win[data-frame="none"] .wm-body { border-radius: 4px; }
+	& .wm-win[data-max] .wm-body { border-radius: 0; }
+	& .wm-title.kde-title {
+		position: relative; display: flex; align-items: center; gap: 4px; height: var(--wm-title); padding: 0 4px;
+		border-radius: 4px 4px 0 0; border-bottom: 1px solid var(--wm-title-line);
+		background: var(--wm-title-bg); color: var(--k-text); font: 400 13.33px/1 var(--font-sans);
+		touch-action: none; user-select: none; -webkit-user-select: none; cursor: default;
+		--k-title-bg: var(--k-header-inactive);
+	}
+	& .wm-win[data-focused] .wm-title.kde-title { background: var(--wm-title-bg-focus); color: var(--k-text); --k-title-bg: var(--k-header); }
+	& .wm-win[data-max] .wm-title.kde-title { border-radius: 0; }
+	/* The title, centred across the whole bar (Breeze's AlignCenterFullWidth), clear of the buttons on both sides. */
+	& .kde-title-text {
+		position: absolute; inset: 0 76px; display: block; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap;
+		line-height: var(--wm-title); pointer-events: none;
+	}
+	& .kde-wbtns { margin-left: auto; }
+	/* The window menu's button: the app's icon, 16 px in a 20 px box. */
+	& .kde-wicon { position: relative; z-index: 1; display: grid; flex: none; place-items: center; width: 20px; height: 20px; padding: 0; border-radius: 3px; }
+	& .kde-wbtns { position: relative; z-index: 1; display: flex; flex: none; align-items: center; gap: 4px; }
+	& .kde-wbtn { display: grid; flex: none; place-items: center; width: 20px; height: 20px; padding: 0; color: var(--k-text); border-radius: 50%; }
+	& .kde-wbtn > svg { overflow: visible; }
+	& .kde-wbtn-bg { fill: transparent; transition: fill .15s ease-in-out; }
+	& .kde-wbtn-fg { fill: none; stroke: currentColor; stroke-width: 1.01; stroke-linecap: round; stroke-linejoin: miter; transition: stroke .15s ease-in-out; }
+	& .kde-wbtn:hover .kde-wbtn-bg { fill: var(--k-text); }
+	& .kde-wbtn:hover .kde-wbtn-fg, & .kde-wbtn:active .kde-wbtn-fg { stroke: var(--k-title-bg); }
+	& .kde-wbtn:active .kde-wbtn-bg { fill: color-mix(in srgb, var(--k-title-bg) 70%, var(--k-text)); }
+	& .kde-wbtn[data-kind="close"]:hover .kde-wbtn-bg { fill: var(--k-negative); }
+	& .wm-win[data-focused] .kde-wbtn[data-kind="close"]:hover .kde-wbtn-bg { fill: var(--k-close-hover); }
+	& .kde-wbtn[data-kind="close"]:active .kde-wbtn-bg { fill: #6d222a; }
+	& .kde-wbtn:focus-visible { outline-offset: 0; }
+	@media (pointer: coarse) {
+		& .kde-wbtns { gap: 12px; }
+		& .kde-wbtn::after { content: ""; position: absolute; inset: -8px -6px; }
+		& .kde-wbtn { position: relative; }
+	}
+	/* Konsole (Titlebar.tsx): Breeze's tools area under the title bar (the main
+	   toolbar in the header colour, one line under it and none under the bar),
+	   then the tab bar. */
+	& .kde-title[data-tools] { border-bottom-color: transparent; }
+	& .kde-toolbar {
+		display: flex; flex: none; align-items: center; height: 46px; padding: 6px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default;
+		border-bottom: 1px solid var(--wm-title-line); background: var(--wm-title-bg); color: var(--k-text); font: 400 13.33px/1 var(--font-sans);
+		transition: background-color .18s;
+	}
+	& .wm-win[data-focused] .kde-toolbar { background: var(--wm-title-bg-focus); }
+	/* A flat tool button (Breeze's renderButtonFrame, flat): the icon (22 px), 4 px, the text, 6 px margins; hovered, a highlight outline. */
+	& .kde-toolbar .tab-new {
+		display: flex; gap: 4px; width: auto; height: 34px; padding: 0 6px; border: 1px solid transparent; border-radius: 5px;
+		background: none; color: var(--k-text); white-space: nowrap; transition: border-color .15s, background-color .15s, opacity .3s ease-out;
+	}
+	& .kde-toolbar .tab-new:hover { border-color: var(--k-highlight); background: none; }
+	& .kde-toolbar .tab-new:active { border-color: var(--k-highlight); background: color-mix(in srgb, var(--k-highlight) 20%, transparent); }
+	& .kde-toolbar .tab-new[data-off] { border-color: transparent; background: none; color: var(--k-text); }
+	/* The tab bar: QTabBar in document mode under Breeze (breezestyle.cpp drawTabBarTabShapeControl,
+	   breezehelper.cpp renderTabBarTab; metrics: breezemetrics.h TabBar_*). 30 px tabs on the window's
+	   colour over the base line (the frame colour), left-aligned at their own width (Konsole's
+	   ExpandTabWidth false; 80 px up to its 25em). The others are the window's colour darkened
+	   (QColor::darker(120)), the outer corners of the first and last rounded (5 px), and the hover
+	   colour at 20 % on hover; the selected one is the window's colour in a 1 px frame with rounded
+	   top corners, a 3 px highlight across its top, open into the content below. The label centred,
+	   elided at the left (Konsole's DetachableTabBar); a close button on each closable tab, 16 px,
+	   8 px from its end. Hidden with a single tab (Konsole's ShowTabBarWhenNeeded). */
+	& .kde-tabbar {
+		--k-tab-off: #1b1d20; --k-tab-line: var(--k-frame);
+		display: flex; flex: none; height: 30px; background: var(--k-window); box-shadow: inset 0 -1px var(--k-tab-line);
+		color: var(--k-text); font: 400 13.33px/1 var(--font-sans); touch-action: none; user-select: none; -webkit-user-select: none; cursor: default;
+	}
+	&[data-theme="light"] .kde-tabbar { --k-tab-off: #c7c8c9; }
+	& .kde-tabbar:not(:has(.tab + .tab)) { display: none; }
+	& .kde-tabbar .tabs { gap: 0; padding: 0; }
+	& .kde-tabbar .tab {
+		--k-tab-bg: var(--k-tab-off);
+		position: relative; min-width: 80px; max-width: 25em; height: 29px; margin-right: -1px; padding: 0; border-radius: 0;
+		background: var(--k-tab-bg); color: var(--k-text); transition: background-color .15s;
+	}
+	& .kde-tabbar .tab:first-child { border-top-left-radius: 5px; }
+	& .kde-tabbar .tab:last-child { border-top-right-radius: 5px; margin-right: 0; }
+	& .kde-tabbar .tab:hover:not([data-active]) { --k-tab-bg: color-mix(in srgb, var(--k-highlight) 20%, var(--k-window)); }
+	& .kde-tabbar .tab[data-active] {
+		--k-tab-bg: var(--k-window);
+		z-index: 1; height: 30px; border: 1px solid var(--k-tab-line); border-bottom: 0; border-radius: 4.5px 4.5px 0 0;
+	}
+	& .kde-tabbar .tab[data-active]::before {
+		content: ""; position: absolute; inset: -1px -1px auto; height: 3px; border-radius: 5px 5px 0 0; background: var(--k-highlight);
+	}
+	/* The others reach under the selected one's rounded corners (breezestyle.cpp: isLeftOfSelected, isRightOfSelected). */
+	& .kde-tabbar .tab:has(+ [data-active])::after, & .kde-tabbar .tab[data-active] + .tab::after {
+		content: ""; position: absolute; top: 0; bottom: 0; width: 6px; background: inherit;
+	}
+	& .kde-tabbar .tab:has(+ [data-active])::after { right: -6px; }
+	& .kde-tabbar .tab[data-active] + .tab::after { left: -6px; }
+	& .kde-tabbar [role="tab"] {
+		flex: 1 1 auto; justify-content: center; gap: 4px; padding: 0 8px; font: inherit; color: inherit;
+	}
+	& .kde-tabbar .tab[data-closable] [role="tab"] { padding-right: 4px; }
+	& .kde-tabbar .tab[data-active] [role="tab"] { padding-inline: 7px; }
+	& .kde-tabbar .tab[data-active][data-closable] [role="tab"] { padding-right: 3px; }
+	& .kde-tabbar .tab-label { direction: rtl; text-align: center; }
+	& .kde-tabbar .tab-label > span { direction: ltr; unicode-bidi: isolate; }
+	& .kde-tabbar .tab[data-state="busy"] { opacity: 1; }
+	& .kde-tabbar .tab[data-state="busy"] [role="tab"] { opacity: .6; }
+	& .kde-tabbar .tab-close { width: 16px; height: 16px; margin: 0 8px 0 0; border-radius: 50%; opacity: 1; background: none; }
+	& .kde-tabbar .tab[data-active] .tab-close { margin-right: 7px; }
+	& .kde-tabclose { display: block; overflow: visible; }
+	& .kde-tabclose-bg { fill: transparent; }
+	& .kde-tabclose-fg { fill: none; stroke: color-mix(in srgb, var(--k-text) 50%, var(--k-window)); stroke-width: 1.13; stroke-linecap: round; }
+	& .tab-close:hover .kde-tabclose-bg { fill: color-mix(in srgb, var(--k-negative) 50%, var(--k-window)); }
+	& .tab-close:hover .kde-tabclose-fg { stroke: var(--k-tab-bg); }
+	& .tab-close:active .kde-tabclose-bg { fill: color-mix(in srgb, var(--k-negative) 70%, var(--k-window)); }
+	@media (pointer: coarse) {
+		& .kde-tabbar { height: 36px; }
+		& .kde-tabbar .tab { height: 35px; }
+		& .kde-tabbar .tab[data-active] { height: 36px; }
+		& .kde-tabbar .tab-close { width: 28px; height: 28px; margin-right: 2px; }
+		& .kde-tabbar .tab[data-active] .tab-close { margin-right: 1px; }
+	}
+	/* The compact strip's tabs (Window.tsx's own, kept on phones) in the body font. */
+	& .wm-strip .tabs .font-mono { font-family: var(--font-sans); font-size: 13px; }
+	& .wm-strip .tabs > [data-active] { background: color-mix(in srgb, var(--k-text) 10%, transparent); color: var(--k-text); }
+	/* The compact strip (Window.tsx's own, kept on phones). */
+	& .wm-strip { background: var(--k-header); border-bottom-color: var(--k-frame); }
+	/* Where a moved window would snap (KWin's outline: the Plasma style's translucent background). */
+	& .wm-snap {
+		border: 1px solid color-mix(in srgb, var(--k-highlight) 55%, transparent); border-radius: 6px;
+		background: color-mix(in srgb, var(--k-highlight) 18%, color-mix(in srgb, var(--k-window) 55%, transparent));
+		box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+		transform: none; transition: opacity .2s ease-in-out;
+	}
+	& .wm-snap[data-zone="max"] { border-radius: 0; }
+}
+
+/* ---- the panel (Panel.tsx: #dock) ------------------------------------------- */
+:root[data-desktop="kde"] {
+	& #dock.kde-panel-strip {
+		position: relative; display: flex; flex: none; align-items: stretch;
+		height: calc(54px + var(--sb)); padding: 0 max(8px, var(--sr)) calc(8px + var(--sb)) max(8px, var(--sl));
+		color: var(--k-text); font: 400 13.33px/1.2 var(--font-sans); user-select: none; -webkit-user-select: none;
+	}
+	& #dock.kde-panel-strip:not([data-floating]) { height: calc(46px + var(--sb)); padding: 0; }
+	& #dock.kde-panel-strip > .wp-credit { right: 14px; bottom: calc(100% + 4px); max-width: 30%; }
+	& .kde-panel {
+		position: relative; display: flex; flex: 1 1 auto; align-items: stretch; min-width: 0; height: 46px; padding: 0 4px;
+		border-radius: 6px; background: var(--k-surface);
+		-webkit-backdrop-filter: var(--k-surface-blur); backdrop-filter: var(--k-surface-blur);
+		box-shadow: var(--k-surface-shadow);
+		transition: border-radius .25s ease-in-out, background-color .25s ease-in-out;
+	}
+	& #dock:not([data-floating]) .kde-panel {
+		height: calc(46px + var(--sb)); padding-bottom: var(--sb); border-radius: 0; background: var(--k-window);
+		box-shadow: 0 -1px 0 var(--k-frame);
+	}
+	& .kde-panel :is(button, [role="button"]) { -webkit-touch-callout: none; }
+	& .kde-panel :focus-visible { outline-offset: -2px; }
+	/* An applet with its popup open (Plasma's expanded applet): a highlight line along the panel's top edge over it. */
+	& .kde-panel :is([data-expanded], .tb-btn[aria-expanded="true"])::before {
+		content: ""; position: absolute; top: 0; left: 2px; right: 2px; height: 3px; background: var(--k-highlight); pointer-events: none;
+	}
+	& .kde-applet { position: relative; display: flex; flex: none; align-items: center; justify-content: center; height: 100%; padding: 0; color: var(--k-text); }
+	& .kde-applet:hover > .kde-icon, & .kde-applet:hover .kde-clock-time { color: var(--k-text); }
+	& .kde-kickoff-btn { width: 42px; }
+	& .kde-kickoff-btn:hover > .kde-icon { background-color: var(--k-highlight); }
+	& .kde-kickoff-btn[data-off] { opacity: .5; }
+	& .kde-showdesktop { width: 34px; margin-left: 2px; }
+	& .kde-showdesktop:hover > .kde-icon, & .kde-showdesktop[aria-pressed="true"] > .kde-icon { background-color: var(--k-highlight); }
+	/* The Digital Clock: the time over the date, both centred. */
+	& .kde-clock { flex-direction: column; gap: 1px; min-width: 72px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+	& .kde-clock-time { font-size: 18px; line-height: 1.05; }
+	& .kde-clock-date { font-size: 13.33px; line-height: 1.1; }
+}
+/* A symbolic icon (icons.tsx BIcon): its SVG the mask over the text's colour. */
+:root[data-desktop="kde"] .kde-icon {
+	display: inline-block; flex: none; background-color: currentColor;
+	-webkit-mask: center / contain no-repeat; mask: center / contain no-repeat;
+	transition: background-color .15s;
+}
+/* An app's icon (icons.tsx AppIcon): its colours as a rounded square under its glyph, else the bare glyph. */
+:root[data-desktop="kde"] .kde-appicon {
+	display: inline-grid; flex: none; place-items: center; border-radius: 22%; color: #fff; line-height: 1; font-weight: 600;
+	box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%), 0 1px 2px rgb(0 0 0 / 30%);
+}
+:root[data-desktop="kde"] .kde-appicon > svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 25%)); }
+:root[data-desktop="kde"] .kde-appicon-bare { color: var(--k-text); box-shadow: none; }
+:root[data-desktop="kde"] .kde-appicon-bare > svg { filter: none; }
+
+/* The Task Manager: Plasma's tasks.svg frames, full height, a 3 px line along the top over a fill. */
+:root[data-desktop="kde"] {
+	& .kde-tasks { display: flex; flex: 1 1 auto; align-items: stretch; min-width: 0; margin-left: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+	& .kde-tasks::-webkit-scrollbar { display: none; }
+	& .kde-task { position: relative; display: grid; flex: none; place-items: center; width: 54px; height: 100%; padding: 0; color: var(--k-text); --f-fill: transparent; --f-line: transparent; }
+	& .kde-task::after {
+		content: ""; position: absolute; inset: 0 1px; z-index: 0; pointer-events: none;
+		background: linear-gradient(var(--f-line), var(--f-line)) top / 100% 3px no-repeat, var(--f-fill);
+		transition: background-color .15s;
+	}
+	& .kde-task[data-state="normal"] { --f-fill: color-mix(in srgb, var(--k-text) 15%, transparent); --f-line: color-mix(in srgb, var(--k-text) 33%, transparent); }
+	& .kde-task[data-state="focus"] { --f-fill: color-mix(in srgb, var(--k-highlight) 45%, transparent); --f-line: color-mix(in srgb, var(--k-highlight) 90%, transparent); }
+	& .kde-task[data-state="minimized"] { --f-fill: color-mix(in srgb, var(--k-text) 8%, transparent); --f-line: color-mix(in srgb, var(--k-text) 8%, transparent); }
+	& .kde-task[data-state="attention"] { --f-fill: color-mix(in srgb, var(--k-neutral) 35%, transparent); --f-line: color-mix(in srgb, var(--k-neutral) 80%, transparent); }
+	& .kde-task:not([data-off]):hover, & .kde-task[aria-expanded="true"] { --f-fill: color-mix(in srgb, var(--k-highlight) 34%, transparent); --f-line: var(--k-highlight); }
+	& .kde-task[data-off] { opacity: .5; cursor: default; }
+	& .kde-task-icon { position: relative; z-index: 1; display: grid; place-items: center; transition: transform .1s; }
+	& .kde-task:not([data-off]):active .kde-task-icon { transform: scale(.94); }
+	& .kde-task[data-busy] .kde-task-icon { animation: kde-busy .9s ease-in-out infinite alternate; }
+	& .kde-badge {
+		position: absolute; z-index: 2; right: 6px; bottom: 5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+		background: var(--k-highlight); color: var(--k-highlight-text); font: 600 10.5px/16px var(--font-sans); text-align: center;
+	}
+	/* An install (Plasma's progress frame): the positive colour filling from the left. */
+	& .kde-task-progress { position: absolute; z-index: 0; left: 1px; top: 0; bottom: 0; background: color-mix(in srgb, var(--k-positive) 31%, transparent); border-top: 3px solid var(--k-positive); transition: width .3s ease-out; }
+	& .kde-task-progress[data-failed] { background: color-mix(in srgb, var(--k-negative) 31%, transparent); border-top-color: var(--k-negative); }
+	& .kde-task-progress[data-indeterminate] { width: 40%; animation: inst-slide 1.3s ease-in-out infinite; }
+	/* The boot indicator after the tasks until the boot is over (BootIndicator.tsx). */
+	& .kde-tasks .tb-boot { height: 100%; min-width: 0; padding-left: 6px; }
+	& .kde-tasks .tb-boot-btn { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 8px; color: var(--k-text); font-size: 13.33px; }
+	& .kde-tasks .tb-boot-ring { width: 18px; height: 18px; }
+}
+@keyframes kde-busy { to { opacity: .45; } }
+
+/* The System Tray (Tray.tsx): 22 px symbolic icons, 30 px apart, full height. */
+:root[data-desktop="kde"] {
+	& .kde-tray { display: flex; flex: none; align-items: stretch; margin-left: 4px; }
+	& .kde-tray .tb-btn {
+		position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 3px;
+		min-width: 30px; height: 100%; padding: 0 4px; border-radius: 0; background: none; color: var(--k-text);
+		font: 400 13.33px/1 var(--font-sans); text-shadow: none;
+	}
+	& .kde-tray .tb-btn:hover, & .kde-tray .tb-btn[aria-expanded="true"], & .kde-tray .tb-btn[aria-pressed="true"] { background: none; }
+	& .kde-tray .tb-btn > svg { width: 22px; height: 22px; filter: none; }
+	& .kde-tray .tb-btn > svg[stroke] { stroke-width: 1.35; }
+	& .kde-tray .tb-btn > .tb-bars { width: auto; height: 16px; }
+	& .kde-tray .tb-btn:hover > svg, & .kde-tray .tb-btn:hover > .kde-icon { color: var(--k-highlight); }
+	& .kde-tray .tb-btn.tb-off { color: color-mix(in srgb, var(--k-text) 60%, transparent); }
+	& .kde-tray .tb-btn[data-tone="warn"] { color: var(--k-neutral); }
+	& .kde-tray .tb-btn[data-tone="err"], & .kde-tray .kde-tray-err { color: var(--k-negative); }
+	& .kde-tray .tb-track { fill: color-mix(in srgb, var(--k-text) 25%, transparent); }
+	& .kde-tray-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+	& .kde-tray .kde-tray-arrow { min-width: 26px; }
+	& #app[data-state="halted"] .kde-tray [data-applet] { color: color-mix(in srgb, var(--k-text) 55%, transparent); }
+	& #app[data-state="halted"] #tb-status { color: var(--color-off); }
+	& #app[data-state="error"] #tb-status { color: var(--color-err); }
+	/* The expander's popup: the hidden items as a grid, an icon over its name; none: a quiet line. */
+	& .kde-tray-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px; }
+	& .kde-tray-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 6px 2px; border-radius: 3px; border: 1px solid transparent; }
+	& .kde-tray-cell:has(> button:hover) { border-color: color-mix(in srgb, var(--k-highlight) 50%, transparent); background: color-mix(in srgb, var(--k-highlight) 20%, transparent); }
+	& .kde-tray-cell:not(:has(> button)) { display: none; }
+	& .kde-tray-cell > .tb-btn { min-width: 40px; height: 32px; padding: 0 4px; gap: 3px; background: none; color: var(--k-text); border-radius: 3px; }
+	& .kde-tray-cell > .tb-btn > svg { width: 22px; height: 22px; filter: none; }
+	& .kde-tray-cell > .tb-btn > svg[stroke] { stroke-width: 1.35; }
+	& .kde-tray-cell > .tb-btn::after { content: ""; position: absolute; inset: 0; }
+	& .kde-tray-cell { position: relative; }
+	& .kde-tray-cell > span { max-width: 100%; overflow: hidden; color: var(--k-text); font-size: 12px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+	& .kde-tray-none { display: none; padding: 16px; color: var(--color-faint); text-align: center; }
+	& .kde-tray-grid:not(:has(.kde-tray-cell > button)) { display: none; }
+	& .kde-tray-grid:not(:has(.kde-tray-cell > button)) + .kde-tray-none { display: block; }
+}
+
+/* The panel's tooltips (tip.ts): the Plasma style's tooltip surface. */
+:root[data-desktop="kde"] #kde-tip {
+	position: fixed; z-index: var(--z-menu); display: none; flex-direction: column; gap: 2px; max-width: 360px; padding: 8px 12px;
+	border-radius: 6px; background: color-mix(in srgb, var(--k-tooltip) 94%, transparent); color: var(--k-text);
+	-webkit-backdrop-filter: var(--k-surface-blur); backdrop-filter: var(--k-surface-blur);
+	box-shadow: var(--k-surface-shadow); font: 400 13.33px/1.35 var(--font-sans); pointer-events: none;
+	& > b { font-weight: 400; font-size: 15px; }
+	& > span { color: var(--k-text-inactive); }
+}
+:root[data-desktop="kde"] #kde-tip[data-show] { display: flex; animation: kde-fade .1s ease-out; }
+@keyframes kde-fade { from { opacity: 0; } }
+
+/* ---- the Plasma style's popups (the tray's, the clock's) and Breeze's menus ---- */
+:root[data-desktop="kde"] {
+	& .popover { border: 0; box-shadow: var(--k-surface-shadow); }
+	& [data-tb-pop] {
+		padding: 0; border-radius: 6px; background: var(--k-surface); color: var(--k-text);
+		font-family: var(--font-sans); font-size: 13.33px; animation: kde-pop-in .2s cubic-bezier(.2, .8, .2, 1);
+	}
+	/* The heading (Plasma's PlasmoidHeading): the title in a larger size over a line. */
+	& [data-tb-pop] > div:first-child:has(> span:first-child + span) , & .kde-pop-head {
+		display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 6px 8px 6px 12px;
+		background: color-mix(in srgb, var(--k-header) 55%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--k-frame) 80%, transparent);
+	}
+	& .kde-pop-head > span:first-child { flex: 1; min-width: 0; overflow: hidden; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
+	& [data-tb-pop][id$="-panel"] > div:first-child > span:first-child { width: auto; height: auto; background: none; }
+	& [data-tb-pop][id$="-panel"] > div:first-child > span:nth-child(2) { font-size: 16px; font-weight: 400; }
+	& [data-tb-pop][id$="-panel"] > div:first-child + [role="separator"] { display: none; }
+	& [data-tb-pop] [role="separator"] { border-color: color-mix(in srgb, var(--k-frame) 80%, transparent); }
+	& [data-tb-pop] button:not(.btn) { border-radius: 3px; }
+	& [data-tb-pop] .rounded-lg:not(.btn), & [data-tb-pop] .rounded-xl { border-radius: 3px; }
+	& [data-tb-pop] .text-muted { color: var(--k-text); }
+	/* The Control Center's state row is its heading. */
+	& #tb-cc > div:first-child { min-height: 42px; padding: 6px 8px 6px 12px; background: color-mix(in srgb, var(--k-header) 55%, transparent); }
+	& #tb-cc > div:first-child + [role="separator"] { margin-top: 0; }
+	& #tb-cc > button:not(.btn) { margin-inline: 4px; padding-block: 6px; border: 1px solid transparent; color: var(--k-text); }
+	& #tb-cc > button:not(.btn):hover, & #tb-cc > button:not(.btn):focus-visible {
+		border-color: color-mix(in srgb, var(--k-highlight) 50%, transparent); background: color-mix(in srgb, var(--k-highlight) 20%, transparent);
+	}
+	& #tb-cc > button:last-child { margin-bottom: 4px; }
+
+	/* The menus (Menu.tsx) as Breeze's QMenu: the window's colour, opaque, 5 px corners, items 4 px in with the focus colour's frame. */
+	& [role="menu"].popover {
+		min-width: 180px; padding: 4px 0; border-radius: 5px; background: var(--k-window); color: var(--k-text);
+		-webkit-backdrop-filter: none; backdrop-filter: none;
+		box-shadow: 0 0 0 1px var(--k-frame), 0 6px 20px rgb(0 0 0 / 30%);
+		font: 400 13.33px/1.4 var(--font-sans); animation: kde-fade .1s ease-out;
+	}
+	& [role="menu"] > div[aria-hidden="true"] { padding: 4px 12px 2px; color: var(--k-text-inactive); font-size: 12px; font-weight: 600; }
+	& [role="menu"] > [role="separator"] { margin: 3px 0; border-color: color-mix(in srgb, var(--k-frame) 90%, transparent); }
+	& [role="menu"] > button[role="menuitem"] {
+		margin: 0 4px; padding: 4px 8px; gap: 8px; min-height: 28px; border: 1px solid transparent; border-radius: 4px; color: var(--k-text);
+	}
+	& [role="menu"] > button[role="menuitem"]:enabled:is(:hover, :focus-visible) {
+		border-color: color-mix(in srgb, var(--k-highlight) 85%, var(--k-text)); background: color-mix(in srgb, var(--k-highlight) 30%, transparent); color: var(--k-text);
+	}
+	& [role="menu"] > button[role="menuitem"]:enabled:active { background: var(--k-highlight); color: var(--k-highlight-text); }
+	& [role="menu"] > button[role="menuitem"] > span:first-child { width: 16px; }
+	& [role="menu"] > button[role="menuitem"] > span:last-child:not(:first-child):not(.truncate) { color: var(--k-text-inactive); font-size: 12px; }
+	@media (pointer: coarse) { & [role="menu"] > button[role="menuitem"] { min-height: 40px; } }
+}
+@keyframes kde-pop-in { from { opacity: 0; translate: 0 8px; } }
+
+/* A pinned group's stack (DockStack.tsx), as a popup over its task. */
+:root[data-desktop="kde"] {
+	& .dock-stack-panel {
+		border: 0; border-radius: 6px; background: var(--k-surface); color: var(--k-text);
+		-webkit-backdrop-filter: var(--k-surface-blur); backdrop-filter: var(--k-surface-blur); box-shadow: var(--k-surface-shadow);
+		font-family: var(--font-sans); animation: kde-pop-in .2s cubic-bezier(.2, .8, .2, 1);
+	}
+	& .dock-stack-notch { display: none; }
+}
+
+/* ---- the calendar (Clock.tsx) and the popups' tool buttons ---------------------- */
+:root[data-desktop="kde"] {
+	& .kde-tool {
+		display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; width: 30px; height: 30px; padding: 0;
+		border: 1px solid transparent; border-radius: 3px; color: var(--k-text); font: inherit;
+	}
+	& .kde-tool:enabled:hover, & .kde-tool[aria-pressed="true"] { border-color: color-mix(in srgb, var(--k-highlight) 50%, transparent); background: color-mix(in srgb, var(--k-highlight) 20%, transparent); }
+	& .kde-tool:enabled:active { background: color-mix(in srgb, var(--k-highlight) 40%, transparent); }
+	& .kde-tool:disabled { opacity: .45; cursor: default; }
+	& .kde-tool-text { width: auto; padding: 0 8px; }
+	& .kde-cal-bar { display: flex; align-items: center; gap: 2px; padding: 8px 8px 4px 12px; }
+	& .kde-cal-month { flex: 1; font-size: 16px; text-transform: capitalize; }
+	& .kde-cal-today { width: auto; padding: 0 8px; }
+	& .kde-cal-next > .kde-icon { transform: scaleX(-1); }
+	& .kde-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 4px 8px 10px; text-align: center; }
+	& .kde-cal-head { padding: 6px 0; color: var(--k-text); font-size: 13.33px; text-transform: capitalize; }
+	& .kde-cal-day { display: grid; place-items: center; height: 40px; border: 1px solid transparent; border-radius: 3px; font-size: 15px; font-variant-numeric: tabular-nums; }
+	& .kde-cal-day[data-other] { color: color-mix(in srgb, var(--k-text) 45%, transparent); }
+	& .kde-cal-day[data-today] { border-color: var(--k-highlight); background: color-mix(in srgb, var(--k-highlight) 30%, transparent); }
+}
+
+/* ---- Kickoff (Kickoff.tsx) ---------------------------------------------------- */
+:root[data-desktop="kde"] {
+	& .kde-kickoff {
+		position: fixed; z-index: var(--z-launcher); display: flex; flex-direction: column; width: min(660px, calc(100vw - 16px)); height: 560px;
+		overflow: hidden; border-radius: 6px; background: var(--k-surface); color: var(--k-text);
+		-webkit-backdrop-filter: var(--k-surface-blur); backdrop-filter: var(--k-surface-blur); box-shadow: var(--k-surface-shadow);
+		font: 400 13.33px/1.35 var(--font-sans); outline: none; user-select: none; -webkit-user-select: none;
+		animation: kde-pop-in .2s cubic-bezier(.2, .8, .2, 1);
+	}
+	& .kde-ko-head, & .kde-ko-foot {
+		display: flex; flex: none; align-items: center; gap: 4px; padding: 6px 8px;
+		background: color-mix(in srgb, var(--k-header) 55%, transparent);
+	}
+	& .kde-ko-head { border-bottom: 1px solid color-mix(in srgb, var(--k-frame) 80%, transparent); }
+	& .kde-ko-foot { border-top: 1px solid color-mix(in srgb, var(--k-frame) 80%, transparent); }
+	& .kde-ko-user { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; padding-left: 4px; font-size: 16px; }
+	& .kde-ko-avatar { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--k-highlight); color: #fff; }
+	& .kde-ko-search {
+		display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 8px; margin-right: 2px;
+		border: 1px solid var(--k-frame); border-radius: 3px; background: var(--k-view); color: var(--k-text-inactive); cursor: text;
+	}
+	& .kde-ko-search:focus-within { border-color: var(--k-highlight); }
+	& .kde-ko-search > input {
+		flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: none; color: var(--k-text); font: inherit;
+		&::placeholder { color: var(--k-text-inactive); }
+		&::-webkit-search-cancel-button { display: none; }
+	}
+	& .kde-ko-body { display: flex; flex: 1 1 auto; min-height: 0; }
+	& .kde-ko-side { display: flex; flex: none; flex-direction: column; gap: 2px; padding: 6px; overflow-y: auto; border-right: 1px solid color-mix(in srgb, var(--k-frame) 80%, transparent); }
+	& .kde-ko-sep { flex: none; height: 1px; margin: 4px 8px; background: color-mix(in srgb, var(--k-frame) 80%, transparent); }
+	& .kde-ko-cat {
+		display: flex; flex: none; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 8px;
+		border: 1px solid transparent; border-radius: 3px; color: var(--k-text); text-align: left;
+	}
+	& .kde-ko-cat[aria-current] { border-color: color-mix(in srgb, var(--k-highlight) 85%, var(--k-text)); background: color-mix(in srgb, var(--k-highlight) 30%, transparent); }
+	& .kde-ko-content { position: relative; flex: 1 1 auto; min-width: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; }
+	& .kde-ko-grid { display: grid; grid-template-columns: repeat(auto-fill, 104px); justify-content: start; }
+	& .kde-ko-list { display: flex; flex-direction: column; gap: 2px; }
+	& .kde-ko-cell {
+		display: flex; flex-direction: column; align-items: center; gap: 6px; width: 104px; height: 104px; padding: 10px 4px 4px;
+		border: 1px solid transparent; border-radius: 3px; color: var(--k-text);
+	}
+	& .kde-ko-cell > .kde-appicon { width: 48px !important; height: 48px !important; font-size: 24px !important; }
+	& .kde-ko-name { display: -webkit-box; max-width: 100%; overflow: hidden; text-align: center; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; }
+	& .kde-ko-row { display: flex; flex: none; align-items: center; gap: 10px; width: 100%; height: 50px; padding: 0 8px; border: 1px solid transparent; border-radius: 3px; color: var(--k-text); text-align: left; }
+	& .kde-ko-text { display: flex; flex-direction: column; min-width: 0; }
+	& .kde-ko-desc { color: var(--k-text-inactive); font-size: 12px; }
+	& :is(.kde-ko-cell, .kde-ko-row, .kde-ko-cat):hover, & :is(.kde-ko-cell, .kde-ko-row)[aria-selected="true"] {
+		border-color: color-mix(in srgb, var(--k-highlight) 50%, transparent); background: color-mix(in srgb, var(--k-highlight) 20%, transparent);
+	}
+	& :is(.kde-ko-cell, .kde-ko-row)[data-off] > :first-child { filter: grayscale(1); opacity: .55; }
+	& :is(.kde-ko-cell, .kde-ko-row)[data-off] { color: var(--k-text-inactive); }
+	& .kde-place-icon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; color: var(--k-text); }
+	& .kde-ko-empty { padding: 40px 16px; color: var(--k-text-inactive); font-size: 15px; text-align: center; }
+	& .kde-ko-tabs { display: flex; flex: none; gap: 2px; }
+	& .kde-ko-tab {
+		position: relative; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
+		border: 1px solid transparent; border-radius: 3px; color: var(--k-text);
+	}
+	& .kde-ko-tab:hover { border-color: color-mix(in srgb, var(--k-highlight) 50%, transparent); background: color-mix(in srgb, var(--k-highlight) 20%, transparent); }
+	& .kde-ko-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: -7px; height: 3px; background: var(--k-highlight); }
+	& .kde-ko-leave { display: flex; gap: 2px; margin-left: auto; }
+	& .kde-ko-leave > .kde-tool { height: 32px; }
+}
+
+/* ---- the page's controls in Breeze's widget style ------------------------------
+   Buttons: the button colour, a 1 px frame, 5 px corners, the focus colour's
+   frame when hovered; the default one tinted with it. Fields: the view's
+   colour, the frame, the focus colour's frame when focused. */
+:root[data-desktop="kde"] {
+	& .btn {
+		height: 30px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--k-button) 70%, var(--k-text)); border-radius: 5px;
+		background: var(--k-button); color: var(--k-text); font: 400 13.33px/1 var(--font-sans);
+		box-shadow: 0 1px 1px rgb(0 0 0 / 10%);
+	}
+	& .btn:hover { border-color: var(--k-highlight); background: var(--k-button); }
+	& .btn:active { background: color-mix(in srgb, var(--k-highlight) 30%, var(--k-button)); }
+	& .btn-primary { border-color: var(--k-highlight); background: color-mix(in srgb, var(--k-highlight) 28%, var(--k-button)); color: var(--k-text); }
+	& .btn-primary:hover, & .btn-primary:active { background: color-mix(in srgb, var(--k-highlight) 42%, var(--k-button)); }
+	& .btn-danger { border-color: var(--k-negative); background: var(--k-negative); color: #fff; }
+	& .btn-danger:hover, & .btn-danger:active { border-color: color-mix(in srgb, var(--k-negative) 70%, #fff); background: color-mix(in srgb, var(--k-negative) 85%, #fff); }
+	& .btn-sm { height: 28px; padding: 0 10px; border-radius: 5px; font-size: 13px; }
+	& .btn-alert { height: 30px; min-width: 80px; border-radius: 5px; }
+	& .field { border: 1px solid var(--k-frame); border-radius: 5px; background: var(--k-view); color: var(--k-text); }
+	& .field:hover { border-color: color-mix(in srgb, var(--k-highlight) 60%, var(--k-frame)); }
+	& .field:focus-visible { border-color: var(--k-highlight); box-shadow: none; outline: none; }
+	& input[type="checkbox"], & input[type="radio"] { accent-color: var(--k-highlight); }
+	/* Breeze's slider: a 6 px groove filled in the highlight colour, a round handle in the button colour. */
+	& .slider { --tone: var(--k-highlight); }
+	& .slider::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--tone) var(--fill), color-mix(in srgb, var(--k-text) 20%, transparent) var(--fill)); }
+	& .slider::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--tone) var(--fill), color-mix(in srgb, var(--k-text) 20%, transparent) var(--fill)); }
+	& .slider::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -6px; border: 1px solid color-mix(in srgb, var(--k-button) 70%, var(--k-text)); border-radius: 50%; background: var(--k-button); box-sizing: border-box; }
+	& .slider::-moz-range-thumb { width: 18px; height: 18px; border: 1px solid color-mix(in srgb, var(--k-button) 70%, var(--k-text)); border-radius: 50%; background: var(--k-button); box-sizing: border-box; }
+	& .slider:hover::-webkit-slider-thumb { border-color: var(--k-highlight); background: var(--k-button); }
+	& .slider:hover::-moz-range-thumb { border-color: var(--k-highlight); background: var(--k-button); }
+}
+
+/* ---- alerts, cards and the toast: KDE's dialogs and Plasma's notifications ---- */
+:root[data-desktop="kde"] {
+	/* A message box (KMessageBox): the icon at the left of the title and the text, left-aligned, the buttons at the bottom right. */
+	& .alert {
+		width: min(440px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--k-outline); border-radius: 6px;
+		background: var(--k-window); font: 400 13.33px/1.4 var(--font-sans); text-align: left;
+	}
+	& .alert:has(> [aria-hidden="true"]:first-child) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; align-content: start; }
+	& .alert:has(> [aria-hidden="true"]:first-child) > * { grid-column: 2; }
+	& .alert:has(> [aria-hidden="true"]:first-child) > [aria-hidden="true"]:first-child { grid-column: 1; grid-row: 1 / span 5; margin: 2px 0 0; }
+	& .alert:has(> [aria-hidden="true"]:first-child) > .alert-actions { grid-column: 1 / -1; }
+	& .alert:has(> [aria-hidden="true"]:first-child) > .alert-title { margin-top: 2px; }
+	& .alert-sheet { width: min(520px, calc(100vw - 24px)); }
+	& dialog.alert::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+	& .alert-title { font-size: 16px; font-weight: 400; }
+	& .alert-msg { color: var(--k-text); font-size: 13.33px; }
+	& .alert-hint { color: var(--k-text-inactive); font-size: 12px; }
+	& .alert-detail { border-color: var(--k-frame); border-radius: 3px; background: var(--k-view); }
+	/* KDE's button order (QDialogButtonBox's KdeLayout): the default one first, the cancel after it, at the right. */
+	& .alert-actions { flex-direction: row-reverse; flex-wrap: wrap; justify-content: flex-start; margin-top: 18px; }
+	& .alert-actions > * { flex: 0 0 auto; }
+	/* The toast as a Plasma notification: at the bottom right, over the panel, sliding up. */
+	& .toast {
+		top: auto; bottom: calc(var(--sb) + var(--dock-h) + 8px); right: max(8px, var(--sr));
+		padding: 10px 12px; border: 0; border-radius: 6px; background: var(--k-surface); color: var(--k-text);
+		-webkit-backdrop-filter: var(--k-surface-blur); backdrop-filter: var(--k-surface-blur); box-shadow: var(--k-surface-shadow);
+		font: 400 13.33px/1.4 var(--font-sans); translate: 0 8px;
+	}
+	& .toast[data-show] { translate: 0 0; }
+	& .hud-panel { border: 0; border-radius: 6px; box-shadow: var(--k-surface-shadow); }
+	& .hud-k { border-radius: 3px; font-family: var(--font-sans); }
+}
+:root[data-desktop="kde"]:has(#app.compact) .toast { top: calc(var(--st) + var(--tb-space) + 8px); bottom: auto; }
+
+/* ---- the system apps (Settings and System: AppShell.tsx) as KDE apps ------------
+   The sections in the body font (their values and the logs keep the mono
+   face), the sidebar on the window's colour with Breeze's list highlight. */
+:root[data-desktop="kde"] {
+	& .kw-app [role="tabpanel"] { font-family: var(--font-sans); font-size: 13.33px; }
+	& .kw-app [role="tabpanel"] h2 { font-size: 20px; font-weight: 400; letter-spacing: 0; }
+	& .kw-app [role="tablist"].tabs { background: var(--k-window); }
+	& .kw-app .tabs [role="tab"] { border: 1px solid transparent; border-radius: 3px; color: var(--k-text); font-family: var(--font-sans); font-size: 13.33px; }
+	& .kw-app .tabs [role="tab"]:hover { border-color: color-mix(in srgb, var(--k-highlight) 50%, transparent); background: color-mix(in srgb, var(--k-highlight) 20%, transparent); }
+	& .kw-app .tabs [role="tab"][aria-selected="true"] { border-color: color-mix(in srgb, var(--k-highlight) 85%, var(--k-text)); background: color-mix(in srgb, var(--k-highlight) 35%, transparent); color: var(--k-text); }
+}
+/* A narrow window (SplitView.tsx collapsed) as a Kirigami app with a modal
+   global drawer (kirigami templates/OverlayDrawer.qml, GlobalDrawer.qml,
+   private/EdgeShadow.qml, platform/units.cpp): a toolbar in the Header
+   colours with the drawer's handle (application-menu, a 30 px tool button)
+   and the page's title as a level-1 heading (1.35 x the body size, regular);
+   the drawer in the View colours, 80 % of the width at most 20 rem, its
+   title at the top, sliding in over 200 ms (OutQuad; InQuad out), the rest
+   dimmed by black at 35 %, a 5 px edge shadow, no separator. */
+:root[data-desktop="kde"] {
+	& .split-view { --split-w: min(80%, 20rem); --split-dur: .2s; --split-ease: cubic-bezier(.55, .085, .68, .53); --split-scrim: rgb(0 0 0 / 35%); }
+	& .split-view[data-open] { --split-ease: cubic-bezier(.25, .46, .45, .94); }
+	& .split-header { height: 40px; padding: 0 6px; gap: 8px; border-bottom: 1px solid color-mix(in srgb, var(--k-frame) 80%, transparent); background: var(--k-header); }
+	& .split-title { font: 400 18px/1.2 var(--font-sans); letter-spacing: 0; }
+	& .split-menu { width: 30px; min-width: 30px; height: 30px; border: 1px solid transparent; border-radius: 3px; color: var(--k-text); }
+	& .split-menu:hover, & .split-menu[aria-expanded="true"] { border-color: color-mix(in srgb, var(--k-highlight) 50%, transparent); background: color-mix(in srgb, var(--k-highlight) 20%, transparent); }
+	& .split-menu:active { background: color-mix(in srgb, var(--k-highlight) 40%, transparent); }
+	& .split-menu-dot { top: 4px; right: 4px; box-shadow: 0 0 0 1.5px var(--k-header); }
+	& .split-menu[data-attention="err"] > .split-menu-dot { background: var(--k-negative); }
+	& .split-view[data-collapsed] > .split-main > .split-sidebar { border: 0; background: var(--k-view); }
+	& .split-view:is([data-open], [data-dragging]) > .split-main > .split-sidebar { box-shadow: none; }
+	& .split-view:is([data-open], [data-dragging]) > .split-main > .split-sidebar::after {
+		content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 5px; pointer-events: none;
+		background: linear-gradient(to right, rgb(0 0 0 / 25%), rgb(0 0 0 / 10%) 20%, rgb(0 0 0 / 2%) 35%, transparent);
+	}
+	& .split-sidebar-head { height: 40px; padding: 0 12px; border: 0; font: 400 18px/1.2 var(--font-sans); }
+	& .split-view[data-collapsed] .split-sidebar > .tabs { padding: 4px 6px; border: 0; background: none; }
+	& .split-view[data-collapsed] .split-sidebar > .tabs > [role="tab"] { height: 36px; gap: 10px; }
+	@media (pointer: coarse) {
+		& .split-header { height: 48px; }
+		& .split-menu { width: var(--hit); min-width: var(--hit); height: var(--hit); }
+		& .split-view[data-collapsed] .split-sidebar > .tabs > [role="tab"] { height: 44px; }
+	}
+}
+
+/* ---- compact mode: the page's top bar and Dock in Breeze's colours ---------- */
+:root[data-desktop="kde"] #app.compact {
+	& #topbar { background: var(--k-window); color: var(--k-text); text-shadow: none; font-family: var(--font-sans); }
+	& #topbar .tb-btn { border-radius: 3px; }
+	& .dock-pill::before { border-color: var(--k-frame) transparent transparent; background: var(--k-window); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+	& .dock-face { border-radius: 5px; border-color: transparent; background: none; box-shadow: none; }
+	& .dock-tile[aria-pressed="true"] .dock-face { background: color-mix(in srgb, var(--k-highlight) 45%, transparent); border-color: var(--k-highlight); }
+	& .dock-dot { background: var(--k-highlight); }
+}
+:root[data-desktop="kde"][data-theme="light"] #app.compact #topbar {
+	--color-fg: var(--k-text); --color-ink: #000; --tb-shadow: none;
+}

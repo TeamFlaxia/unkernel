@@ -22,6 +22,6 @@ export default {
 	terminal: "window",
 	commands: [
 		"echo 'The first run installs Claude Code into ~/.local/bin (about 130 MB to download, 360 MB on disk)'",
-		"claude",
+		'CLAUDE_CODE_NO_FLICKER="${CLAUDE_CODE_NO_FLICKER-1}" claude',
 	],
 } satisfies TerminalApp;

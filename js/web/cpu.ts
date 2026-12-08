@@ -17,7 +17,7 @@
 // URL, revoked once the worker has started, in the web entry and inside
 // the inlined kernel worker, which starts the CPUs in worker mode.
 
-import type { CpuEndpoint, CpuInit, CpuMessage } from "../core/cpu.ts";
+import type { CpuBlocker, CpuEndpoint, CpuInit, CpuMessage } from "../core/cpu.ts";
 
 let blobUrl: string | undefined;
 
@@ -37,15 +37,20 @@ export function inlineCpuUrl(code: string): URL {
  * main-thread check; the worker checks again before it starts CPUs.
  */
 export function webCpuBlocker(opts: { worker?: boolean } = {}): string | undefined {
+	return webCpuBlock(opts)?.message;
+}
+
+/** @internal webCpuBlocker() with its reason (Platform.whyNoCpus). */
+export function webCpuBlock(opts: { worker?: boolean } = {}): CpuBlocker | undefined {
 	if (typeof SharedArrayBuffer !== "function" || (typeof crossOriginIsolated === "boolean" && !crossOriginIsolated))
-		return "shared memory needs a cross-origin isolated page (COOP same-origin and COEP require-corp, served over https or from localhost)";
-	if (typeof Worker !== "function") return "this thread cannot start Web Workers";
-	if (typeof (Atomics as { waitAsync?: unknown }).waitAsync !== "function") return "this engine has no Atomics.waitAsync (CPU 0's idle wait for the other CPUs)";
+		return { reason: "not-isolated", message: "shared memory needs a cross-origin isolated page (COOP same-origin and COEP require-corp, served over https or from localhost)" };
+	if (typeof Worker !== "function") return { reason: "unsupported", message: "this thread cannot start Web Workers" };
+	if (typeof (Atomics as { waitAsync?: unknown }).waitAsync !== "function") return { reason: "unsupported", message: "this engine has no Atomics.waitAsync (CPU 0's idle wait for the other CPUs)" };
 	if (opts.worker) return undefined;
 	try {
 		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 1, 0);
 	} catch {
-		return "a CPU blocks while it waits for another (memory.atomic.wait32), which a browser's main thread may not: run the kernel in a worker (worker: true)";
+		return { reason: "not-worker", message: "a CPU blocks while it waits for another (memory.atomic.wait32), which a browser's main thread may not: run the kernel in a worker (worker: true)" };
 	}
 	return undefined;
 }

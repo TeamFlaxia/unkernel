@@ -59,7 +59,7 @@
 
 import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
 import {
-	CH_CPU0, CH_DATA, CH_INITIAL, CH_LEN, CH_MAX, CH_REP, CH_REQ, channelRoom, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, H_CPU, hostClockNs, OP_DATA, OP_END,
+	CH_CPU0, CH_DATA, CH_INITIAL, CH_WAITED, CH_WAITING, CH_LEN, CH_MAX, CH_REP, CH_REQ, channelRoom, CPU_BYTES, CPU_DONE, CPU_LIVE, Enc, H_CPU, hostClockNs, OP_DATA, OP_END,
 	OP_EXIT, OP_MODULE, OP_REPLY, OP_START, OP_THREAD, type ProgramClock, WASI_MEMORY, WASI_MODULES, WASI_PROTOCOL_VERSION, WASI_THREAD_SPAWN, WASI_TOKEN_BYTES,
 	type WasiFromProgram, type WasiProgramEndpoint, type WasiToProgram,
 } from "./wasi-program.ts";
@@ -125,6 +125,20 @@ export interface WasiExecStats {
 	idle: number;
 	/** Shared channels still served (sharedMemory; 0 once no program runs). */
 	channels: number;
+	/**
+	 * Time the programs' threads ran, in ms, summed over threads, since
+	 * serving started (current when read): from a thread's start (its
+	 * worker's start-up and instantiation included) to its end, less the
+	 * time it waited (for its requests to kwwasi: a read, a write, a
+	 * poll_oneoff on descriptors; in a poll_oneoff's sleep). On the shared
+	 * path the worker records its waits (CH_WAITED, CH_WAITING); on the
+	 * message path this side counts from a request's message to its reply,
+	 * and a sleep counts as running. Wall time, as browsers cannot read a
+	 * worker's CPU time: a thread the host's OS did not schedule, or one
+	 * waiting in memory.atomic.wait, counts as running. The guest's own CPU
+	 * accounting sees none of it (kwwasi sleeps while its program computes).
+	 */
+	readonly busyMs: number;
 }
 
 export interface WasiExecServer {
@@ -132,7 +146,7 @@ export interface WasiExecServer {
 	/** Requests go through a SharedArrayBuffer (WasiExecOptions.sharedMemory), not messages. */
 	readonly shared: boolean;
 	readonly stats: WasiExecStats;
-	/** Stop listening and end the idle workers (running programs go on). */
+	/** Stop listening and end the idle workers (running programs go on). The kernel's exit does it too. */
 	close(): void;
 }
 
@@ -212,29 +226,53 @@ export function serveWasiProgramsWith(vsock: Vsock, opts: WasiExecOptions & Wasi
 	const port = opts.port ?? WASI_EXEC_PORT;
 	const log = opts.log ?? (() => {});
 	const maxModule = opts.maxModuleBytes ?? 256 << 20;
-	const stats: WasiExecStats = { started: 0, running: 0, threads: 0, failed: 0, requests: 0, received: 0, cached: 0, workers: 0, idle: 0, channels: 0 };
+	const busy = new Busy();
+	const stats: WasiExecStats = {
+		started: 0, running: 0, threads: 0, failed: 0, requests: 0, received: 0, cached: 0, workers: 0, idle: 0, channels: 0,
+		get busyMs() { return busy.ms(); },
+	};
 	const cache = new ModuleCache(opts.moduleCache?.count ?? 16, opts.moduleCache?.bytes ?? 512 << 20, stats);
 	const pool = new WorkerPool(opts.spawn, opts.idleWorkers ?? 2, stats);
 	const shared = opts.sharedMemory ?? wasiSharedChannelAvailable();
-	const ctx: RunContext = { log, maxModule, stats, cache, pool, shared, programs: new Map() };
+	const ctx: RunContext = { log, maxModule, stats, busy, cache, pool, shared, programs: new Map() };
 	const listener: VsockListener = vsock.listen(port, (conn) => {
 		void accept(conn, ctx).catch((e) => log(`[wasi] ${errorText(e)}`));
 	});
-	return {
-		port,
-		shared,
-		stats,
-		close: () => {
-			listener.close();
-			pool.close();
-		},
+	const close = () => {
+		listener.close();
+		pool.close();
 	};
+	// With a handler, accept() resolves only with null: once the listener is closed or the kernel
+	// exited. Then end the idle workers, so that a stopped machine leaves no thread behind.
+	void listener.accept().then(close);
+	return { port, shared, stats, close };
 }
+
+/** WasiExecStats.busyMs: the threads that ended (their totals) and those running now (Link.busyMs()). */
+class Busy {
+	#done = 0;
+	#live = new Set<Link>();
+	start(link: Link): void {
+		this.#live.add(link);
+	}
+	end(link: Link, ms: number): void {
+		if (this.#live.delete(link)) this.#done += ms;
+	}
+	ms(): number {
+		const now = hostClockNs();
+		let ms = this.#done;
+		for (const link of this.#live) ms += link.busyMs(now);
+		return ms;
+	}
+}
+
+const nsToMs = (ns: bigint) => Number(ns) / 1e6;
 
 interface RunContext {
 	log: (msg: string) => void;
 	maxModule: number;
 	stats: WasiExecStats;
+	busy: Busy;
 	cache: ModuleCache;
 	pool: WorkerPool;
 	shared: boolean;
@@ -676,6 +714,7 @@ class Link {
 	}
 	/** No more requests: the reader and the channel's loop end. */
 	stop(): void {
+		this.busyEnd();
 		if (this.stopped) return;
 		this.stopped = true;
 		this.reader.cancel();
@@ -683,12 +722,76 @@ class Link {
 	}
 
 	/**
+	 * The thread's share of WasiExecStats.busyMs (hostClockNs() ns), from
+	 * busyStart() to busyEnd(): when its worker was started, and on the
+	 * message path the time it ran before its last request (`own`) and
+	 * since when it runs again (`since`, 0 while it waits).
+	 */
+	#busy: { start: bigint; own: bigint; since: bigint; slept: bigint } | undefined;
+	/** The channel's control words as BigInt64: the worker's waits (CH_WAITED, CH_WAITING). */
+	#wait: BigInt64Array | undefined;
+	/** Its worker was started: the thread runs. */
+	busyStart(): void {
+		if (this.#busy || this.stopped) return;
+		const now = hostClockNs();
+		this.#busy = { start: now, own: 0n, since: now, slept: 0n };
+		this.#ctx.busy.start(this);
+	}
+	/** It ended (or exited): its time is final. */
+	busyEnd(): void {
+		if (!this.#busy) return;
+		this.#ctx.busy.end(this, this.busyMs(hostClockNs()));
+		this.#busy = undefined;
+	}
+	/** The time it ran so far (ms) at `now`: since its start less what the worker waited, or on the message path between requests. */
+	busyMs(now: bigint): number {
+		const b = this.#busy, w = this.#wait;
+		if (!b) return 0;
+		if (w) {
+			const since = Atomics.load(w, CH_WAITING);
+			return Math.max(0, nsToMs(now - b.start - Atomics.load(w, CH_WAITED) - (since ? now - since : 0n)));
+		}
+		return nsToMs(b.own + (b.since ? now - b.since : 0n));
+	}
+	/**
+	 * The message path's thread waits for a reply (false: since `at`, when
+	 * its worker sent the request, with its sleeps so far, `slept`), or runs
+	 * again (true: its reply is posted); the shared path's worker tells its
+	 * waits itself.
+	 */
+	running(on: boolean, at?: bigint, slept?: bigint): void {
+		const b = this.#busy;
+		if (!b || this.#wait) return;
+		const now = hostClockNs();
+		if (!on && b.since) {
+			const end = at !== undefined && at < now ? (at > b.since ? at : b.since) : now;
+			b.own += end - b.since;
+			if (slept !== undefined && slept > b.slept) {
+				b.own -= slept - b.slept;
+				b.slept = slept;
+				if (b.own < 0n) b.own = 0n;
+			}
+			b.since = 0n;
+		} else if (on && !b.since && !this.stopped) b.since = now;
+	}
+
+	/**
 	 * One request to kwwasi: its REPLY body, or null when it is stopped or
 	 * broken. `place` gives where the body goes (the shared channel), else
 	 * it is a buffer of its own (transferable); undefined from it: no room.
+	 * The thread waits meanwhile; it computes again once the body is handed
+	 * back (the caller does that at once).
 	 */
 	async request(frame: Uint8Array, place?: (len: number) => Uint8Array | undefined): Promise<Uint8Array | null> {
 		if (this.stopped) return null;
+		this.running(false);
+		try {
+			return await this.#request(frame, place);
+		} finally {
+			this.running(true);
+		}
+	}
+	async #request(frame: Uint8Array, place?: (len: number) => Uint8Array | undefined): Promise<Uint8Array | null> {
 		this.#ctx.stats.requests++;
 		this.send(frame);
 		const h = await this.reader.into(this.#replyHead);
@@ -718,7 +821,8 @@ class Link {
 	}
 
 	/** The message path: a "request" message's frame, its body to `reply`. */
-	queue(frame: Uint8Array, reply: (body: Uint8Array) => void): void {
+	queue(frame: Uint8Array, reply: (body: Uint8Array) => void, at?: bigint, slept?: bigint): void {
+		this.running(false, at, slept); // the worker waits since it sent it, not only once the request is made
 		this.#queue = this.#queue.then(async () => {
 			const body = await this.request(frame);
 			if (body) reply(body);
@@ -737,6 +841,7 @@ class Link {
 	channel(): SharedArrayBuffer {
 		const channel = new SharedArrayBuffer(CH_INITIAL, { maxByteLength: CH_MAX });
 		const ctl = this.#ctl = new Int32Array(channel, 0, CH_DATA / 4);
+		this.#wait = new BigInt64Array(channel, 0, CH_DATA / 8);
 		const op = new Uint32Array(channel, CH_DATA, 1);
 		const serve = async () => {
 			let seen = 0;
@@ -890,8 +995,9 @@ class Program {
 		worker.on = {
 			message: (m) => {
 				if (m.t === "request") {
-					link.queue(m.frame, (body) => worker.ep.post({ t: "reply", body }, [body.buffer as ArrayBuffer]));
+					link.queue(m.frame, (body) => worker.ep.post({ t: "reply", body }, [body.buffer as ArrayBuffer]), m.at, m.slept);
 				} else if (m.t === "exit") {
+					link.busyEnd();
 					if (m.failed) ctx.stats.failed++;
 					link.after(() => this.end({ code: m.code, msg: m.msg }, worker));
 				} else if (m.t === "done") {
@@ -916,6 +1022,7 @@ class Program {
 		if (this.#memory) start.memory = this.#memory;
 		else if (mem) start.memoryType = { initial: mem.initial, maximum: mem.maximum };
 		worker.ep.post(start);
+		link.busyStart();
 	}
 
 	/** A thread returned (`cpu`: its CPU time, ns): its connection ends (and kwwasi's pthread for it), its worker can run something else. */

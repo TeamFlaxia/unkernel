@@ -19,9 +19,10 @@
 //   of its tabs (#term, .term-pty) stacked in it (style.css), so they all
 //   share its size and refit together; only the active one is visible, the
 //   others are hidden with visibility and inert (they keep their grid and
-//   their size). Its title bar shows the tab strip (wm.ts titleContent: the
-//   strip factory given to configureTerminals(), components/TerminalTabs.tsx)
-//   and its title is the active tab's ("Console" for the console). The
+//   their size). Its tab strip (wm.ts titleContent: the strip factory given
+//   to configureTerminals(), components/TerminalTabs.tsx) is drawn with its
+//   title bar, in it or under it after the desktop theme, and its title is
+//   the active tab's ("Console" for the console). The
 //   chrome shows it as Terminal (TERMINAL, its wm.ts meta), or, while its
 //   only tab is a terminal app's terminal (named after the app: launcher.ts),
 //   as that app (the app's AppMeta, from configureTerminals()'s appMeta).
@@ -64,7 +65,7 @@ export type TermState = "opening" | "open" | "ended";
  * foreground of a tty N one, when it is not the shell, else "".
  */
 export interface Term { n: number; name: string; state: TermState; note: string; fg: string }
-/** What a tab shows: its title (con, tty N, the foreground program, an app's name) and state; note: why it ended. */
+/** What a tab shows: its title (console, tty N, the foreground program, an app's name) and state; note: why it ended. */
 export interface TabLabel { title: string; state: TermState; note: string }
 
 export interface TermTabsState {
@@ -84,7 +85,7 @@ export interface TermTabsState {
 
 /** The console's Terminal window. */
 export const CONSOLE_WIN = "terminal-1";
-const CONSOLE_LABEL: TabLabel = { title: "con", state: "open", note: "" };
+const CONSOLE_LABEL: TabLabel = { title: "console", state: "open", note: "" };
 
 const $ = createStore<TermTabsState>({ windows: [], last: CONSOLE_WIN, terms: [], current: 0 });
 export const termTabs$ = $;

@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
 // The boot indicator (#tb-boot, the id the browser tests read): in the top
 // bar's app slot, right of the mark (TopBar.tsx wraps the focused app's name
-// in BootSlot), from the first paint (index.html draws the same markup before
-// the page module runs) until user space first prints. A small ring filled
+// in BootSlot), from React's first render (before it index.html's splash has the id, for
+// a failure before the page module runs) until user space first prints. A small ring filled
 // with the boot's progress and the current step (#tb-boot-msg; ui.ts derives
 // both from the boot stages and the kernel download, "Resuming" on a
 // resume); the ring's arc breathes once the boot has taken a second

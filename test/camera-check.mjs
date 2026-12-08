@@ -249,7 +249,7 @@ try {
 	for (const mode of ["worker", "messages", "inline", "video", "fallback"]) {
 		if (only && only !== mode) continue;
 		lines = [];
-		const url = `${base}/?distro=none&data=0&net=0&cpus=1&autosuspend=0&askleave=0&autohide=0${mode === "inline" || mode === "video" || mode === "fallback" ? "&worker=0" : mode === "messages" ? "&worker=1&shared=0" : "&worker=1"}`;
+		const url = `${base}/?distro=none&data=0&net=0&cpus=1&autosuspend=0&askleave=0&desktop=unkernel${mode === "inline" || mode === "video" || mode === "fallback" ? "&worker=0" : mode === "messages" ? "&worker=1&shared=0" : "&worker=1"}`;
 		say(`open ${url}`);
 		await send("Page.navigate", { url });
 		await sleep(500);

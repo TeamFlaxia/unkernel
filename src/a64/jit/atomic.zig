@@ -111,6 +111,8 @@ pub fn decode(raw: u32) ?A {
     if (raw & 0xffff_f0df == 0xd503_309f) return .{ .kind = .barrier, .size = 0, .t = 31, .n = 31 }; // DSB, DMB (any option)
     if (raw & 0xffff_f0ff == 0xd503_30df) return .{ .kind = .isb, .size = 0, .t = 31, .n = 31 };
     if (raw & 0xffff_ffe0 == 0xd50b_7420) return .{ .kind = .dczva, .size = 3, .t = t, .n = 31 }; // DC ZVA, Xt
+    // LDAPR{B,H} (FEAT_LRCPC): as LDAR (lse.zig atomicOp).
+    if (raw & 0x3fff_fc00 == 0x38bf_c000) return .{ .kind = .ldar, .size = size, .t = t, .n = n };
     // Atomic memory operations: size 111 V 00 A R 1 Rs o3 opc 00 Rn Rt (V = 0)
     if (raw & 0x3f20_0c00 == 0x3820_0000) {
         const opc: u4 = @intCast((raw >> 12) & 7);
@@ -521,6 +523,9 @@ fn stxrW(size: u32, rel: bool, s: u32, n: u32, t: u32) u32 {
 fn ldarW(size: u32, n: u32, t: u32) u32 {
     return (size << 30) | 0x08df_fc00 | (n << 5) | t;
 }
+fn ldaprW(size: u32, n: u32, t: u32) u32 {
+    return (size << 30) | 0x38bf_c000 | (n << 5) | t;
+}
 fn stlrW(size: u32, n: u32, t: u32) u32 {
     return (size << 30) | 0x089f_fc00 | (n << 5) | t;
 }
@@ -604,7 +609,11 @@ fn genAtomic(r: std.Random, out: []u32, pc: u64) usize {
             i += 1;
         },
         4 => {
-            out[i] = if (r.uintLessThan(u32, 3) == 0) 0xd50b_7420 | (if (r.uintLessThan(u32, 8) == 0) r.uintLessThan(u32, 32) else n) else ldarW(size, n, dataReg(r)); // dc zva, xN (any register now and then)
+            out[i] = switch (r.uintLessThan(u32, 3)) {
+                0 => 0xd50b_7420 | (if (r.uintLessThan(u32, 8) == 0) r.uintLessThan(u32, 32) else n), // dc zva, xN (any register now and then)
+                1 => ldaprW(size, n, dataReg(r)),
+                else => ldarW(size, n, dataReg(r)),
+            };
             i += 1;
         },
         5 => {
@@ -655,7 +664,12 @@ test "a64 jit atomic: decode against the reference" {
     try std.testing.expect(decode(0x4820_7c00) == null); // casp
     try std.testing.expect(decode(0xf8e0_0000).?.kind == .ldop); // ldaddal
     try std.testing.expect(decode(0xf8e0_8000).?.op == .swp); // swpal
-    try std.testing.expect(decode(0xf8e0_9000) == null); // o3 = 1, opc != 0 (LDAPR, ...)
+    try std.testing.expect(decode(0xf8e0_9000) == null); // o3 = 1, opc = 001 (RCWCLR, ...)
+    try std.testing.expect(decode(0xf8bf_c000).?.kind == .ldar); // ldapr x0, [x0]
+    try std.testing.expect(decode(0x38bf_c3e1).?.size == 0); // ldaprb w1, [sp]
+    try std.testing.expect(decode(0xf8a0_c000) == null); // LDAPR with Rs != 31
+    try std.testing.expect(decode(0xf8ff_c000) == null); // R = 1
+    try std.testing.expect(decode(0xf83f_c000) == null); // A = 0
     try std.testing.expect(decode(0xfce0_0000) == null); // V = 1
     try std.testing.expect(decode(0xc8e0_fc00).?.kind == .cas); // casal
     try std.testing.expect(decode(0xc8e0_fc00 & ~@as(u32, 0x7c00)) == null); // Rt2 != 31

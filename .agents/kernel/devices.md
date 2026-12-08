@@ -67,7 +67,8 @@ TCP segments. The host stack (10.0.2.15/24, gateway 10.0.2.2, DNS
 
 ## kwfb (display)
 
-`drivers/video/fbdev/kwfb.c`: `/dev/fb0`, 32 bpp XRGB8888, write and mmap.
+`drivers/video/fbdev/kwfb.c`: `/dev/fb0`, 32 bpp XRGB8888 (straight
+ARGB8888 with the kernel parameter `kwfb.alpha=1`), write and mmap.
 
 - `wasm_driver_fb_init()`; `wasm_driver_fb_mode()` (`width << 16 |
   height`, 0 = 640x480), asked at the first open; `wasm_driver_fb_attach(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
 // /distros/<file>: how a distro image is answered, shared by the dev
-// server's middleware (vite.config.ts serveDistros()) and the built Node
+// server's middleware (scripts/kernel-plugin.ts serveDistros()) and the built Node
 // server's handler (server/distros.ts). The SDK (js/core/block.ts HttpBase,
 // strict) opens an image with one revalidating Range request for its first
 // 256 KiB (`cache: "no-cache"`), then reads the prefetch its distro header

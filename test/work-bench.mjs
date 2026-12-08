@@ -13,7 +13,7 @@
 //     [--disk FILE] [--out FILE] [--raw] [--detail] [--list] [--from FILE.json] [NAME=]BUNDLE.wasm[,VAR=VALUE...] ...
 //
 // VAR=VALUE after a bundle sets test/work-bench.sh's variables for that
-// variant (ASLR=0, PERL_N=2, ...), so one bundle can be listed twice. --rows
+// variant (ASLR=2, PERL_N=2, ...), so one bundle can be listed twice. --rows
 // takes row names or groups (perl, py, cc, sh, node; --list prints them).
 // --cpus 2 boots the SMP kernel of each bundle. The disk (default the work
 // disk, WORK_DISK in the environment or jit2-scratch/disks/debian-work.img;
@@ -259,7 +259,7 @@ function counters(a, b, ja, jb, raw) {
 		dec: { gone: ar(6), changed: ar(7), host: ar(8), evict: ar(9), empty: ar(10) },
 		resets: w(3), nurseryResets: ar(0), tenEvicted: ar(14), tenEvictedCompiled: ar(15),
 		lookupsSlow: w(0), revalidated: w(1), walks: [w(7), w(8), w(9)], generic: w(10),
-		core: { compiles: ax(10), skips: ax(11), fails: ax(12), shortened: ax(13), evictions: ax(14), frees: ax(15), grows: ax(16), exit_grows: ax(17), members: ax(18) },
+		core: { compiles: ax(10), skips: ax(11), fails: ax(12), shortened: ax(13), evictions: ax(14), frees: ax(15), grows: ax(16), members: ax(17) },
 		compiles: ax(10),
 		entries: jx(0), entPer1k: (jx(0) * 1000) / Math.max(insns, 1),
 		exits: { handback: jx(1), side: jx(2), side_region: jx(25), direct: jx(3), jalr: jx(4), stop: jx(24) },

@@ -9,7 +9,7 @@
 //! plus FCVT to and from half precision. The arithmetic and all Arm rules
 //! (NaNs, FPCR.FZ/DN/AHP/RMode, flags) are fparith.zig. ILLEGAL: half
 //! precision arithmetic and moves (ftype 11: FEAT_FP16), FRINT32/64[ZX]
-//! (FEAT_FRINTTS), FJCVTZS (FEAT_JSCVT), BFCVT (FEAT_BF16) and every
+//! (FEAT_FRINTTS), BFCVT (FEAT_BF16) and every
 //! unallocated encoding. A scalar result zeroes the rest of the V
 //! register; FPSR is updated once, at the end.
 
@@ -74,7 +74,15 @@ fn intConv(s: c.St, inst: u32) c.Error!c.Exit {
             0b0_00_00 => if (to_gpr) c.setX(s, d, c.vs(s, n)) else c.setVs(s, d, c.wr(s, n)),
             0b1_01_00 => if (to_gpr) c.setX(s, d, c.vd(s, n)) else c.setVd(s, d, c.xr(s, n)),
             0b1_10_01 => if (to_gpr) c.setX(s, d, c.lane(u64, c.vq(s, n), 1)) else c.setVq(s, d, c.setLane(u64, c.vq(s, d), 1, c.xr(s, n))),
-            else => return c.ill(s, inst), // half precision (FEAT_FP16), FJCVTZS, unallocated
+            0b0_01_11 => {
+                if (!to_gpr or !c.has(s, .jscvt)) return c.ill(s, inst);
+                var fl: u32 = 0;
+                const r = fa.toFixedJS(c.vd(s, n), fpcr(s), &fl);
+                c.setX(s, d, r.value);
+                s.r.nzcv = if (r.exact) c.Z else 0;
+                raise(s, fl);
+            },
+            else => return c.ill(s, inst), // half precision (FEAT_FP16), unallocated
         }
         return .next;
     }
@@ -339,7 +347,7 @@ test "a64 fp: encodings outside ARMv8.0 FP stay ILLEGAL, results zero the V regi
         0x1ee22800, // fadd h0, h0, h2 (FEAT_FP16)
         0x1ee04000, // fmov h0, h0 (FEAT_FP16)
         0x1ee20000, // scvtf h0, w0 (FEAT_FP16)
-        0x1e7e0000, // fjcvtzs w0, d0 (FEAT_JSCVT)
+        0x1e7f0000, // reserved neighbour of FJCVTZS
         0x1e284000, // frint32z s0, s0 (FEAT_FRINTTS)
         0x1e634000, // bfcvt h0, s0 (FEAT_BF16)
         0x1e62c000, // fcvt d0, d0 (same type)
@@ -371,4 +379,55 @@ test "a64 fp: encodings outside ARMv8.0 FP stay ILLEGAL, results zero the V regi
     _ = m.run(1);
     try t.expectEqual(@as(u128, 0x7fc0_0000), m.regs.v[0]);
     try t.expectEqual(c.FPSR_IOC, m.regs.fpsr);
+}
+
+test "a64 jit: FJCVTZS modulo result, exact flag and cumulative exceptions" {
+    const mach = @import("machine.zig");
+    const run = @import("run.zig");
+    const t = std.testing;
+    var m = try mach.Machine.init(t.allocator);
+    defer m.deinit();
+
+    const Case = struct { bits: u64, value: u32, nzcv: u32, fl: u32 };
+    for ([_]Case{
+        .{ .bits = 0, .value = 0, .nzcv = c.Z, .fl = 0 },
+        .{ .bits = 1 << 63, .value = 0, .nzcv = 0, .fl = 0 },
+        .{ .bits = @bitCast(@as(f64, 2147483647)), .value = 0x7fff_ffff, .nzcv = c.Z, .fl = 0 },
+        .{ .bits = @bitCast(@as(f64, -2147483648)), .value = 0x8000_0000, .nzcv = c.Z, .fl = 0 },
+        .{ .bits = @bitCast(@as(f64, -2147483648.75)), .value = 0x8000_0000, .nzcv = 0, .fl = fa.IXC },
+        .{ .bits = @bitCast(@as(f64, 4294967297.5)), .value = 1, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = @bitCast(@as(f64, -4294967297)), .value = 0xffff_ffff, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = @bitCast(@as(f64, 0x1p63)), .value = 0, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = @bitCast(@as(f64, -0x1p63)), .value = 0, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = @bitCast(@as(f64, 0x1p84)), .value = 0, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = @bitCast(@as(f64, 0x1.0000000000001p83)), .value = 0x8000_0000, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = 0x7fef_ffff_ffff_ffff, .value = 0, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = 0x7ff0_0000_0000_0000, .value = 0, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = 0x7ff0_0000_0000_0001, .value = 0, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = 0x7ff8_0000_0000_0001, .value = 0, .nzcv = 0, .fl = fa.IOC },
+        .{ .bits = 1, .value = 0, .nzcv = 0, .fl = fa.IXC },
+    }) |case| {
+        for ([_]u32{ 0, c.FPCR_MASK }) |control| {
+            for ([_]u32{ 0, 31 }) |rd| {
+                m.code(0x10000, &.{ 0x1e7e03e0 | rd, mach.svc0 }); // fjcvtzs wD, d31
+                m.regs.x[0] = ~@as(u64, 0);
+                m.regs.v[31] = case.bits;
+                m.regs.nzcv = c.N | c.C | c.V;
+                m.regs.fpcr = control;
+                m.regs.fpsr = fa.DZC;
+                try t.expectEqual(@as(u32, mach.EV_SYSCALL), m.run(10));
+                const want: u64 = if (rd == 31) ~@as(u64, 0) else case.value;
+                try t.expectEqual(want, m.regs.x[0]);
+                try t.expectEqual(case.nzcv, m.regs.nzcv);
+                const fl = if (control != 0 and case.bits == 1) fa.IDC else case.fl;
+                try t.expectEqual(fa.DZC | fl, m.regs.fpsr);
+                try t.expectEqual(control, m.regs.fpcr);
+            }
+        }
+    }
+    _ = run.setIsa(m.cpu, 0);
+    m.code(0x10000, &.{ 0x1e7e03e0, mach.svc0 });
+    const before = m.regs;
+    try t.expectEqual(@as(u32, mach.EV_ILLEGAL), m.run(10));
+    try t.expectEqualDeep(before, m.regs);
 }

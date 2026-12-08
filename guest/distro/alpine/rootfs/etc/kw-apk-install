@@ -28,12 +28,26 @@
 # the repository is not enabled, and checks its signature on every load,
 # so the grep here is the only thing that reads it unverified.
 #
+# A name that differs from a command in PATH only by its case is a typo (a
+# phone's keyboard capitalises a line's first letter), not a package: it is
+# reported, and the lookups are skipped, so the prompt returns at once.
+#
 # It runs as root: another user runs it again through `sudo -n` (the
 # image's user has it without a password), or gets "not found".
 
 cmd=$1
 notfound() { echo "sh: $cmd: not found" >&2; exit 127; }
 case $cmd in ''|*[!A-Za-z0-9._+-]*) notfound ;; esac
+# Only the case differs from a command in PATH: a typo (a phone's keyboard
+# capitalises a line's first letter), not a package. Say which one, before
+# the index lookups and the network, so the prompt comes back at once.
+case $cmd in *[A-Z]*)
+	lower=$(printf %s "$cmd" | tr A-Z a-z)
+	if command -v "$lower" >/dev/null 2>&1; then
+		echo "sh: $cmd: not found ($lower: only the case differs)" >&2
+		exit 127
+	fi ;;
+esac
 if [ "$(id -u)" != 0 ]; then
 	sudo -n true 2>/dev/null || notfound
 	exec sudo -n /etc/kw-apk-install "$cmd"

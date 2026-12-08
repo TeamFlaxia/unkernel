@@ -10,7 +10,11 @@ base-test`), not in release bundles (guest.md). Run as `rdinit=/usr/bin/kwtest` 
 SMP), with and without `--no-jit`; it powers off on success (`kwtest: 0
 failure(s)`) and halts (exit 1) on failure. `kwtest isa` runs only the ISA
 checks; `kwtest smp` (as `rdinit=/usr/bin/kwtest -- smp`) runs only
-`uaccess:`, `kwfb:`, `smp:`, `lse smp:`, `excl smp:`, `move:` and `jit:`.
+`cpus:`, `uaccess:`, `kwfb:`, `smp:`, `cpuset fork:`, `lse smp:`, `excl smp:`, `move:` and `jit:`.
+`cpus:` (more than one CPU present, no `nosmp` or `maxcpus=`) sleeps until
+every present CPU is in the affinity mask: the kernel brings the other CPUs
+up only once CPU 0 idles (smp.md), so as rdinit kwtest would otherwise run
+every SMP check on one CPU.
 
 Built by `guest/base/build.sh` with `zig cc -target aarch64-linux-musl -mcpu=generic
 -static -O2 -s`. It needs kwemu's scalar FP and AdvSIMD arithmetic (Zig's
@@ -57,7 +61,10 @@ What it covers beyond syscalls:
 - `hot loops (JIT)` and `FP hot loop (JIT)` run long enough to compile
   (self-looping blocks with page faults, a thread, a COW child, SIGALRM);
   the FP hash comes from a native build (`fphot()`).
-- `park:` park cycles through `/proc/kwpark` (UP and SMP; parking.md).
+- `park:` park cycles through `/proc/kwpark` (UP and SMP; parking.md),
+  and the cgroup v2 freezer: two frozen children counting in a busy loop
+  stay still across a cycle that completes and one that a stopped child
+  makes fail.
 - AF_VSOCK: with the host device (the CLI's default) the guest CID is 3 and
   a connect to host port 9 is refused (ECONNRESET); with `--no-vsock`
   `connect()` fails with ENODEV.
@@ -84,6 +91,11 @@ What it covers beyond syscalls:
   handler besides evdev and sysrq is registered.
 - `smp:` (more than one CPU): three threads count to 900000 through atomic
   adds, a CAS loop and a pthread mutex, and must have run on two CPUs.
+- `cpuset fork:` (more than one CPU): in a cgroup2 cpuset it makes
+  (`/tmp/kwcg/kwtest`, +cpuset), after a sleep that leaves it held on its
+  CPU, a fork child's `sched_getaffinity()` must have every online CPU
+  (smp.md, Moving tasks: `cpuset_fork()` must not take the parent's
+  `cpus_ptr`).
 - `lse smp:` (needs HWCAP_ATOMICS; on one CPU too, where preemption
   interleaves): one pinned thread per CPU (2 to 4) hammers shared counters
   with LDADDAL, STADDL, a CASAL loop, SWPAL (every value comes out exactly

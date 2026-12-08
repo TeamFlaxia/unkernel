@@ -8,8 +8,9 @@
 # for several bundles and prints medians:
 #   node js/cli.ts --distro debian --data vendor/build/profile/debian-node.img \
 #     --snapshot --mem 1024 --no-net --mount test:/t --input '{8}sh /t/app-bench.sh\n'
-# ASLR=0 turns address randomization off first (shared libraries and PIE
-# programs then load at the same addresses in every process).
+# ASLR=N sets kernel.randomize_va_space first: the base boots with 0 (shared
+# libraries and PIE programs load at the same addresses in every process)
+# unless kw.aslr=1, and ASLR=2 turns randomization on.
 # Each run prints "RES name run ms rc=N" (run 1 is the first run of that
 # binary's command in the boot), then "ALL-DONE".
 runs=${RUNS:-3}

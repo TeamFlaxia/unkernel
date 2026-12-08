@@ -35,7 +35,8 @@
 // Portaled to <body> at the menus' layer (--z-menu, over the toast); under
 // sm (phones) a sheet across the page under the bar, else its width (CC_W,
 // an applet's own), its right edge under its anchor's, kept EDGE px inside
-// the viewport; taller than the room below the bar, it scrolls.
+// the viewport; taller than the room below the bar, it scrolls. An anchor in
+// the page's lower half (a desktop theme's bottom panel) has it above.
 import { useEffect, useReducer, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { nextRandom, setWallpaper, useDesktop } from "../desktop.ts";
@@ -155,14 +156,18 @@ export function BarPopover({ id, label, width, anchorId, kb, inside, onClose, ch
 	const sheet = innerWidth < 640;
 	const right = a && a.width > 0 ? a.right : innerWidth - EDGE;
 	const left = Math.max(EDGE, Math.min(right - width, innerWidth - EDGE - width));
-	const place = sheet ? { left: EDGE, right: EDGE, top } : { left, top, width };
+	// An anchor in the page's lower half (a desktop theme's bottom panel, themes/): it opens above it instead, its bottom GAP px over the anchor's top.
+	const up = !!a && a.height > 0 && a.top > innerHeight / 2;
+	const room = up ? Math.round(a.top - GAP) : 0;
+	const place = up ? (sheet ? { left: EDGE, right: EDGE, bottom: innerHeight - room } : { left, bottom: innerHeight - room, width })
+		: sheet ? { left: EDGE, right: EDGE, top } : { left, top, width };
 
 	return createPortal(
 		<div ref={box} id={id} role="dialog" aria-label={label} data-tb-pop="" onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
 			// A press on a button keeps the focus where it is (the terminal), as the bar's own buttons do.
 			onMouseDown={(e) => { if ((e.target as Element).closest("button")) e.preventDefault(); }}
 			className="popover fixed z-(--z-menu) flex flex-col overflow-y-auto overscroll-contain rounded-xl py-1.5 font-mono select-none"
-			style={{ ...place, maxHeight: `calc(100dvh - ${Math.round(top) + EDGE}px)` }}>
+			style={{ ...place, maxHeight: up ? `${room - EDGE}px` : `calc(100dvh - ${Math.round(top) + EDGE}px)` }}>
 			{children(pick)}
 		</div>,
 		document.body,

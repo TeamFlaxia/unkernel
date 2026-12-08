@@ -121,9 +121,16 @@ const MAX_IO = 1 << 20;
  * program's thread's CPU time (us) when it started, as the worker's thread
  * counts it (-1 until the worker wrote it), against which the owner's
  * samples of the worker's CPU time (WasiProgramEndpoint.cpuUsage, the
- * worker's whole life) count.
+ * worker's whole life) count. CH_WAITED and CH_WAITING, BigInt64 indexes
+ * (bytes 40-47, 48-55), written by the worker: the time (ns) this thread
+ * has waited so far (for replies, in poll_oneoff's sleeps; the spin before
+ * a reply's Atomics.wait is not waiting: it burns the CPU), and when its
+ * current wait began (hostClockNs(), 0 while it does not wait). The owner
+ * reads them for WasiExecStats.busyMs: the worker knows when it waits, the
+ * owner only once its event loop takes the request, which on a busy thread
+ * is much later.
  */
-export const CH_REQ = 0, CH_REP = 1, CH_LEN = 2, CH_SLEEP = 3, CH_CPU0 = 4;
+export const CH_REQ = 0, CH_REP = 1, CH_LEN = 2, CH_SLEEP = 3, CH_CPU0 = 4, CH_WAITED = 5, CH_WAITING = 6;
 /**
  * @internal A request on the channel that the owner answers itself, never
  * sent to kwwasi (no payload): the CPU time of the program's threads but
@@ -399,7 +406,8 @@ export type WasiToProgram =
 /** What a program's worker sends its owner. */
 export type WasiFromProgram =
 	/** A request frame for kwwasi (op, length, payload); its REPLY comes back as "reply". */
-	| { t: "request"; frame: Uint8Array }
+	/** `at`: when the worker began to wait for it (hostClockNs()); `slept`: its sleeps' time so far (ns), for WasiExecStats.busyMs. */
+	| { t: "request"; frame: Uint8Array; at: bigint; slept: bigint }
 	/** The program ended: kwwasi exits with `code` and writes `msg` (if any) to stderr. `failed`: a trap or an error. */
 	| { t: "exit"; code: number; msg: string; failed: boolean }
 	/** A thread's `wasi_thread_start` returned (the program goes on); `cpu`: its CPU time (ns), where the engine tells it. */
@@ -465,6 +473,8 @@ class Program {
 	#preopens: Map<number, Uint8Array>;
 	/** Takes the reply to the request in flight (one at a time; the message path). */
 	#pending: ((body: Uint8Array) => void) | undefined;
+	/** The message path's sleeps so far (ns): the owner, which counts this thread's time from its messages, does not see them otherwise. */
+	#slept = 0n;
 	/** The shared channel, its control words and the last request's number (the shared path). */
 	#ch: SharedArrayBuffer | undefined;
 	#ctl: Int32Array | undefined;
@@ -491,6 +501,22 @@ class Program {
 		this.#preopens = preopens;
 		this.#ch = channel;
 		this.#ctl = channel && new Int32Array(channel, 0, CH_DATA / 4);
+		this.#wait = channel && new BigInt64Array(channel, 0, CH_DATA / 8);
+	}
+
+	/** The channel's control words as BigInt64 (CH_WAITED, CH_WAITING), or undefined without a channel. */
+	#wait: BigInt64Array | undefined;
+	/** This thread begins to wait (CH_WAITING). */
+	#waitBegin(): void {
+		if (this.#wait) Atomics.store(this.#wait, CH_WAITING, hostClockNs());
+	}
+	/** Its wait has ended: added to CH_WAITED. */
+	#waitEnd(): void {
+		const w = this.#wait;
+		if (!w) return;
+		const since = Atomics.load(w, CH_WAITING);
+		if (since) Atomics.add(w, CH_WAITED, hostClockNs() - since);
+		Atomics.store(w, CH_WAITING, 0n);
 	}
 
 	#exit(code: number, msg = "", failed = false): void {
@@ -580,7 +606,7 @@ class Program {
 			const frame = req.frame(op);
 			return new Promise<Uint8Array>((resolve) => {
 				this.#pending = resolve;
-				this.#port.post({ t: "request", frame }, [frame.buffer as ArrayBuffer]);
+				this.#port.post({ t: "request", frame, at: hostClockNs(), slept: this.#slept }, [frame.buffer as ArrayBuffer]);
 			}).then(toReply);
 		}
 		const more = tail ? tail.reduce((n, t) => n + t.length, 0) : 0;
@@ -603,14 +629,26 @@ class Program {
 			const t = performance.now();
 			while (Atomics.load(ctl, CH_REP) !== seq && performance.now() - t < SPIN_MS) pause?.();
 		}
-		for (let rep; (rep = Atomics.load(ctl, CH_REP)) !== seq;) Atomics.wait(ctl, CH_REP, rep);
+		if (Atomics.load(ctl, CH_REP) !== seq) {
+			this.#waitBegin();
+			for (let rep; (rep = Atomics.load(ctl, CH_REP)) !== seq;) Atomics.wait(ctl, CH_REP, rep);
+			this.#waitEnd();
+		}
 		return toReply(new Uint8Array(ch, CH_DATA, Atomics.load(ctl, CH_LEN)));
 	}
 	/** Sleep `ms` (poll_oneoff with only clocks). */
 	#sleep(ms: number): Maybe<void> {
 		// setTimeout() drops the fraction of a millisecond, which would end the sleep early.
-		if (!this.#ctl) return new Promise((r) => setTimeout(r, Math.ceil(ms)));
+		if (!this.#ctl) {
+			const t = hostClockNs();
+			return new Promise((r) => setTimeout(() => {
+				this.#slept += hostClockNs() - t;
+				r();
+			}, Math.ceil(ms)));
+		}
+		this.#waitBegin();
 		Atomics.wait(this.#ctl, CH_SLEEP, 0, ms);
+		this.#waitEnd();
 	}
 
 	#bytes(ptr: number, len: number): Uint8Array {

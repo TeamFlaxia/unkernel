@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
-// A Terminal window's tab strip (termtabs.ts; drawn in its title bar, and in
-// the compact strip on phones, through wm.ts titleContent): a tab per
-// terminal in the window, #term-tab-N on terminal N's tab button, titled con, tty N, the foreground program or the
+// A Terminal window's tab strip (termtabs.ts; drawn with its title bar, in
+// it or under it after the desktop theme, and in the compact strip on
+// phones, through wm.ts titleContent; Tabs.tsx): a tab per
+// terminal in the window, #term-tab-N on terminal N's tab button, titled console, tty N, the foreground program or the
 // app's name (termtabs.ts tabLabel()), faint
 // while it opens and red once it ended (why in the tooltip). The console's
 // tab has no ×; a tty's × asks first while its shell runs (terminals.ts

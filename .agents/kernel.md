@@ -15,7 +15,7 @@ break. Longer topics are in `.agents/kernel/`:
 ## Tree and patch workflow
 
 `vendor/src/linux-wasm-kernel` is a git tree on branch `kw-arm64-user`:
-base `7595a62d45e` (Linux v7.3.4 from kernel.org) plus one commit per
+base `5c986616994` (Linux v7.3.8 from kernel.org) plus one commit per
 patch in `kernel/patches/linux/`, applied in the order of its `series`
 file. On a fresh clone build.sh (`prepare_kernel_tree`) creates the
 branch with `git am` on a shallow fetch (`git fetch --deepen=100` for
@@ -29,26 +29,30 @@ patches (the arch panic hook, modpost on Wasm) are his as they were, and
 the arch patch, which keeps about a quarter of its lines from his port,
 names him in a `Co-developed-by` trailer (keep it when rewording that
 patch). The virtio-gpu damage-clip backports keep their upstream author,
-the BPF arena patch is Greg Bell's (from unLAB), and every other patch
+the BPF arena patch is Greg Bell's (from unLAB), the FUSE readdir patch
+is minchenlee's, a patch from another contributor keeps its author too
+(its `From:` line), and every other patch
 is Pooya Parsa's (set `user.name` and `user.email` in the kernel tree,
 so new commits are too).
 
 ```sh
 cd vendor/src/linux-wasm-kernel
 git commit -a          # a new patch, or `git commit --fixup X` and then
-                       # GIT_SEQUENCE_EDITOR=: git -c rebase.updateRefs=false rebase -i --autosquash 7595a62d45e
+                       # GIT_SEQUENCE_EDITOR=: git -c rebase.updateRefs=false rebase -i --autosquash 5c986616994
 cd ../../..
 kernel/build.sh kernel
 kernel/build.sh patches  # kernel/tools/export-patches.sh: the patches and series
 ```
 
 - One patch per piece, in this order: generic changes (Joel's two, stock
-  LLVM, the mm changes (`VMALLOC_FLAT`, percpu-km with it, BPF arena
+  LLVM, the mm changes (`VMALLOC_FLAT`, FUSE readdir replies of one page
+  with it, percpu-km with it, BPF arena
   maps left out with it, the `folio_ref_add()` skip, `drop_caches()`
   for callers in the kernel), `BPF_CGDEV_ONLY` (a bpf(2) for cgroup
   device filters only), 9p `metatimeout`, the kthread park
-  points, the random vmfork reseed, the sched, kthread, workqueue and
-  csd hooks for tasks that stay on their CPU, the `cond_resched()` poll, the switch for NET_DEVMEM, the
+  points, the cgroup freezer's trap left for a park cycle, the random
+  vmfork reseed, the sched, cpuset fork, kthread,
+  workqueue and csd hooks for tasks that stay on their CPU, the `cond_resched()` poll, the switch for NET_DEVMEM, the
   configurable default conntrack hash size and number of dummy
   devices, the switches for
   DRM_PANEL_BRIDGE, DRM_DDC and DRM_HDMI_INFOFRAMES, the virtio-gpu
@@ -72,7 +76,7 @@ kernel/build.sh patches  # kernel/tools/export-patches.sh: the patches and serie
   renames its file. `export-patches.sh --check TREE BASE..HEAD DIR` exits
   1 when DIR is not the export.
 - To check that the series applies to a clean base:
-  `git -C vendor/src/linux-wasm-kernel worktree add /path/x 7595a62d45e && git -C /path/x am $(sed "s|^|$PWD/kernel/patches/linux/|" kernel/patches/linux/series)`,
+  `git -C vendor/src/linux-wasm-kernel worktree add /path/x 5c986616994 && git -C /path/x am $(sed "s|^|$PWD/kernel/patches/linux/|" kernel/patches/linux/series)`,
   built with `KSRC=/path/x KOUT=vendor/build/kernel-x kernel/build.sh kernel`.
 - Kbuild runs the toolchain through
   `kernel/tools/fake-llvm/llvm-wrapper.py` (`LLVM=` is the wrapper,
@@ -108,7 +112,7 @@ kernel/build.sh patches  # kernel/tools/export-patches.sh: the patches and serie
 warns if they differed, so a header change also needs a kernel commit and
 a patch re-export.
 
-- `KW_ABI_VERSION` is 4. `tlb.c` compares it with `kw_abi_version()` at
+- `KW_ABI_VERSION` is 5. `tlb.c` compares it with `kw_abi_version()` at
   boot and panics on a mismatch. Bump it in both copies on any change to
   the layout or the semantics; the header describes the current contract
   only. A new `KW_ISA_*` bit is an ABI change; implementing an extension
@@ -313,8 +317,11 @@ Node's `node:wasi`.
   CPU 0), bt = 14 (kwbt: packets received,
   room to send, a controller attached or detached; on SMP also another
   CPU's sends for CPU 0).
-  Bits without a handler are cleared and
-  ignored. SMP adds a word per CPU and IPI bits 24-27
+  A bit taken before its driver has a handler is cleared and marked
+  pending in its `irq_desc`; `request_irq()` (or `enable_irq()`) raises
+  it again on CPU 0 (`wasm_irq_retrigger()`, irq.c), so a snapshot asked
+  for while the kernel boots waits for kwparkd instead of being lost.
+  SMP adds a word per CPU and IPI bits 24-27
   (smp.md).
 - The timer is a one-shot deadline, checked against the host monotonic
   clock.
@@ -329,7 +336,9 @@ Node's `node:wasi`.
   Otherwise a loop of cheap syscalls never sees a timer tick and is never
   preempted (apt busy-polls dpkg's status pipe with `pselect()` after EOF,
   and dpkg would never run again).
-- While user code is busy, the kernel yields to the host every 20 ms.
+- While user code is busy, or while a task loops in the kernel
+  (`kw_cond_resched_poll()`, on UP and on CPU 0 of SMP), the kernel yields
+  to the host at most every 20 ms.
   After idle and after a yield it sets the console bit itself when stdin is
   readable, for hosts that never write `wasm_host_irqs`.
 - Every slice end reads the monotonic clock (`clock_time_get`) before
@@ -392,7 +401,7 @@ MTE, PAC, BTI, GCS or POE.
 - Features (cpu.c): AT_HWCAP is FP | ASIMD | CPUID (kwemu answers the ID
   registers; `KW_HWCAP_CPUID`) | the KW_ISA_* features `kw_set_isa()`
   enabled: AES, PMULL, SHA1, SHA2, CRC32 (HWCAP bits 3 to 7), LSE
-  (HWCAP_ATOMICS, bit 8, listed as `atomics`), SHA3 (bit 17), SHA512 (bit
+  (HWCAP_ATOMICS, bit 8, listed as `atomics`), JSCVT (bit 13), SHA3 (bit 17), SHA512 (bit
   21). The `/proc/cpuinfo` `Features` line lists the same names in HWCAP
   order, with arm64's other fields for kwemu's MIDR_EL1 (implementer 0x00,
   architecture 8, variant 0x0, part 0x000, revision 0) and BogoMIPS from
@@ -411,6 +420,15 @@ MTE, PAC, BTI, GCS or POE.
   1 << 48), so large reservations such as .NET's 256 GiB GC regions range
   and Ladybird's 4 TiB GC cage fit. kwemu has no top-byte-ignore, so tagged pointers fault (SIGSEGV),
   and there is no tagged address ABI (`PR_SET_TAGGED_ADDR_CTRL`).
+  Randomisation is Linux's default (`randomize_va_space` 2); the base's
+  `/init` turns it off unless `kw.aslr=1` (kernel/guest.md). Without it
+  `arch_setup_new_exec()` (process.c) lowers the top-down `mmap_base`
+  until it is an odd multiple of 32 MiB below the stack top (160 MiB for
+  a stack limit under 127 MiB, against Linux's 128 MiB), half the span
+  of kwemu's direct-mapped data TLB (kwemu.md, Memory fast path), so the
+  top 32 MiB of the stack and of the mmap area never share an entry; its
+  `KW_DTLB_SPAN` must follow kwemu's `dtlb_n`. With randomisation, and in
+  the bottom-up layout (an unlimited stack limit), Linux's choice stands.
 - New code: user space makes it visible with DC CVAU and IC IVAU (CTR_EL0
   has IDC = DIC = 0); there is no cache-flush syscall. IC IVAU on one CPU
   is seen by every CPU (smp.md, MM).
@@ -486,7 +504,7 @@ the quick loop and never builds SMP.
   `kernel/tools/fake-llvm`, the zig version and the JIT and stats options)
   and `_TIMESTAMP` (the newest author date on the tree, which a fresh `git
   am` reproduces), unless the environment sets them. The banner reads
-  `Linux version 7.3.4+ (unkernel@unkernel) (clang ..., LLD ...) #<id>
+  `Linux version 7.3.8+ (unkernel@unkernel) (clang ..., LLD ...) #<id>
   [SMP] <date>`. A snapshot is matched to its kernel by `linux_banner`, so
   every build whose module may differ needs another banner; a different
   clang or wasm-ld changes it through the compiler line. Libraries given as

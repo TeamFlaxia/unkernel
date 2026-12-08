@@ -221,8 +221,8 @@ importers:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@24.19.2)(jiti@2.7.0)
       wland:
-        specifier: 0.1.0-261125-0023837
-        version: 0.1.0-261125-0023837
+        specifier: 0.1.0-261208-e72f4c9
+        version: 0.1.0-261208-e72f4c9
 
 packages:
 
@@ -1142,8 +1142,8 @@ packages:
       yaml:
         optional: true
 
-  wland@0.1.0-261125-0023837:
-    resolution: {integrity: sha512-MYZxL0g8ZYkraRWNCbZjHB7cNLtCgJ6EEqQsVUuX8Sp1K2k3ymmgugd/JmF5ghv6bgLGENXUGdbhElQ4UBc2sg==}
+  wland@0.1.0-261208-e72f4c9:
+    resolution: {integrity: sha512-39fQYg5H8MpqIjk5wNiKUWgLmUt7lDdP6awqsVP3YmWY7tATM5pJkilF0efVVWQyQfmyuisKUgXj7+eVpdcvzw==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -1820,7 +1820,7 @@ snapshots:
       fsevents: 2.3.3
       jiti: 2.7.0
 
-  wland@0.1.0-261125-0023837: {}
+  wland@0.1.0-261208-e72f4c9: {}
 
   yuku-ast@0.19.0:
     dependencies:

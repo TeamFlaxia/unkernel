@@ -18,6 +18,7 @@ import { KW } from "../kw.ts";
 import { installShortcuts } from "../keys.ts";
 import { ui$, useStore } from "../store.ts";
 import { terminalHasFocus } from "../termtabs.ts";
+import { useTheme } from "../themes/index.ts";
 import { useWm } from "../wm.ts";
 import { Dock } from "./Dock.tsx";
 import { Display } from "./Display.tsx";
@@ -37,6 +38,12 @@ export function App() {
 	const blank = useBlank();
 	const compact = useWm((s) => s.compact);
 	const app = useRef<HTMLDivElement>(null);
+	// The shell parts: the desktop theme's (themes/), else the page's own.
+	const { parts } = useTheme();
+	const Bar = parts.TopBar === undefined ? TopBar : parts.TopBar;
+	const Strip = parts.Dock === undefined ? Dock : parts.Dock;
+	const Launch = parts.Launcher === undefined ? Launchpad : parts.Launcher;
+	const Extras = parts.Extras ?? null;
 
 	useViewport(app);
 	useKeyBar(cfg.mobile);
@@ -59,15 +66,16 @@ export function App() {
 					<OtherTabCard />
 				</div>
 				<Keys />
-				<Dock />
+				{Strip && <Strip />}
 				{/* Across the top, over the desktop (and the Resume card); the workspace starts below it. */}
-				<TopBar />
+				{Bar && <Bar />}
+				{Extras && <Extras />}
 				{/* The Display window's content while it covers the whole page, the Dock and the top bar included (phones: rotated, full screen). */}
 				<Display />
 			</div>
 			{/* The system apps' content (portals into their windows: sysapps.ts). */}
 			<Apps />
-			<Launchpad />
+			{Launch && <Launch />}
 			{/* While the shortcut prefix is armed (keys.ts): what each key does. */}
 			<KeysHud />
 			<PasteDialog />

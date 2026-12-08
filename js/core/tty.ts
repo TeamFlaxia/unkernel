@@ -135,7 +135,7 @@ export type PtyErrorCode =
 	| "ETIMEDOUT"
 	/** A malformed frame, an unknown critical frame, or a version the client does not speak. */
 	| "EPROTO"
-	/** The guest sent ERROR; the message is the guest's (a failed exec or chdir; a guest without PIPES refuses `pty: false`, one without CONNECT refuses connectGuest()). */
+	/** The guest sent ERROR; the message is the guest's (a failed exec or chdir, with `stage` and `guestCode`; a guest without PIPES refuses `pty: false`, one without CONNECT refuses connectGuest()). */
 	| "EREMOTE"
 	/** connectGuest(): nothing listens on that TCP port on the guest's 127.0.0.1. */
 	| "ECONNREFUSED"
@@ -154,14 +154,88 @@ export type PtyErrorCode =
 	/** exec(): stdout or stderr went over `maxBuffer` (the program is killed). */
 	| "ENOBUFS";
 
+/** What failed when the guest could not start a program (PtyError.stage). */
+export type PtyStartStage =
+	/** The program could not be run: not found, not executable (execvp). */
+	| "exec"
+	/** The working directory (`cwd`, or the user's home) could not be entered. */
+	| "chdir"
+	/** The guest has no such user, or could not become it. */
+	| "user";
+
 /** Why a pty could not be spawned, or failed. */
 export class PtyError extends Error {
 	readonly code: PtyErrorCode;
-	constructor(code: PtyErrorCode, message: string, cause?: unknown) {
+	/**
+	 * With EREMOTE for a program that could not start: what failed ("exec",
+	 * "chdir" or "user"). Undefined for other errors.
+	 */
+	readonly stage?: PtyStartStage;
+	/**
+	 * With `stage`: the guest's errno name ("ENOENT", "EACCES", "ENOTDIR",
+	 * ...), where the guest gave one. Undefined for "no user NAME".
+	 */
+	readonly guestCode?: string;
+	constructor(code: PtyErrorCode, message: string, cause?: unknown, start?: { stage: PtyStartStage; guestCode?: string }) {
 		super(message, cause === undefined ? undefined : { cause });
 		this.name = "PtyError";
 		this.code = code;
+		this.stage = start?.stage;
+		this.guestCode = start?.guestCode;
 	}
+}
+
+/**
+ * strerror() texts of the errors execvp, chdir and becoming a user give, in
+ * musl (kwtty is static musl in every image) and glibc, to their errno names.
+ */
+const STRERROR: ReadonlyMap<string, string> = new Map([
+	["Argument list too long", "E2BIG"],
+	["Permission denied", "EACCES"],
+	["Resource temporarily unavailable", "EAGAIN"],
+	["Bad address", "EFAULT"],
+	["Invalid argument", "EINVAL"],
+	["I/O error", "EIO"], ["Input/output error", "EIO"],
+	["Is a directory", "EISDIR"],
+	["Accessing a corrupted shared library", "ELIBBAD"],
+	["Symbolic link loop", "ELOOP"], ["Too many levels of symbolic links", "ELOOP"],
+	["No file descriptors available", "EMFILE"], ["Too many open files", "EMFILE"],
+	["Filename too long", "ENAMETOOLONG"], ["File name too long", "ENAMETOOLONG"],
+	["Too many open files in system", "ENFILE"],
+	["No such file or directory", "ENOENT"],
+	["Exec format error", "ENOEXEC"],
+	["Out of memory", "ENOMEM"], ["Cannot allocate memory", "ENOMEM"],
+	["Not a directory", "ENOTDIR"],
+	["Operation not permitted", "EPERM"],
+	["Stale file handle", "ESTALE"], ["Stale NFS file handle", "ESTALE"],
+	["Text file busy", "ETXTBSY"],
+]);
+
+/** kwtty.c refuse(): the longest ERROR message; one this long may be cut short. */
+const ERROR_MAX = 255;
+
+/**
+ * @internal Which start failure a guest ERROR message (kwtty.c session(): "exec
+ * FILE: STRERROR", "chdir DIR: STRERROR", "no user NAME", "cannot become
+ * NAME: STRERROR") is, and its errno name where the text is a known one.
+ * Undefined for any other message.
+ */
+export function ttyStartFailure(text: string, truncated = false): { stage: PtyStartStage; guestCode?: string } | undefined {
+	if (text.startsWith("no user ")) return { stage: "user" };
+	for (const [prefix, stage] of [["exec ", "exec"], ["chdir ", "chdir"], ["cannot become ", "user"]] as const) {
+		if (!text.startsWith(prefix)) continue;
+		const at = text.lastIndexOf(": ");
+		if (at < prefix.length) return truncated ? { stage } : undefined;
+		const guestCode = truncated ? undefined : STRERROR.get(text.slice(at + 2));
+		return guestCode ? { stage, guestCode } : { stage };
+	}
+	return undefined;
+}
+
+/** A guest ERROR before OPENED: EREMOTE with the guest's message, and what failed if it is a start failure. */
+function remoteError(payload: Uint8Array): PtyError {
+	const text = new TextDecoder().decode(payload);
+	return new PtyError("EREMOTE", `kwtty: ${text}`, undefined, ttyStartFailure(text, payload.length >= ERROR_MAX));
 }
 
 /** A window size; pixels are 0 when unknown. */
@@ -178,11 +252,13 @@ export interface SpawnOptions {
 	cwd?: string;
 	/**
 	 * The guest user to run as: a name, or a uid. Default the guest's default
-	 * user: `user` (uid 1000) on the distro images, root on the base shell.
+	 * user: `user` (uid 1000) on the distro images, root on the base shell
+	 * (and on a distro image without the account, with one warning per
+	 * kernel through createKernel's `log`).
 	 * "root" or 0 for root. The program gets that user's groups, HOME, USER,
 	 * LOGNAME, SHELL and PATH. A user the guest does not have is a PtyError
-	 * EREMOTE ("no user NAME"), and so is a user other than root on a guest
-	 * from before this option (its sessions are root's).
+	 * EREMOTE ("no user NAME", `stage` "user"), and so is a user other than
+	 * root on a guest from before this option (its sessions are root's).
 	 */
 	user?: string | number;
 	/** Extra environment, applied after the defaults (HOME, USER, LOGNAME, SHELL, PATH, and TERM on a pty), so it may override them. */
@@ -409,11 +485,12 @@ export function encodeTtyResize(s: PtySize): Uint8Array {
 /**
  * OPEN's payload: max_version, the size, then TERM, one ENV option per
  * entry, ARG options (`file`, then `args`), CWD, PIPES, CONNECT, USER
- * (always but with `connect`: empty for the default user) and DETACH. With
+ * (always but with `connect`: empty for the default user; not critical
+ * with `asDefault`) and DETACH. With
  * `pipes` or `connect`, TERM goes only when `term` is given. Throws a
  * RangeError for values the guest would refuse.
  */
-export function encodeTtyOpen(opts: PtySize & { term?: string; env?: Record<string, string>; cwd?: string; file?: string; args?: readonly string[]; pipes?: boolean; connect?: number; user?: string | number; detach?: { id: string; timeout?: number } }): Uint8Array {
+export function encodeTtyOpen(opts: PtySize & { term?: string; env?: Record<string, string>; cwd?: string; file?: string; args?: readonly string[]; pipes?: boolean; connect?: number; user?: string | number; asDefault?: boolean; detach?: { id: string; timeout?: number } }): Uint8Array {
 	const enc = new TextEncoder();
 	const { parts, opt } = openParts(opts);
 	const term = opts.term ?? (opts.pipes || opts.connect !== undefined ? undefined : DEFAULT_TERM);
@@ -447,8 +524,9 @@ export function encodeTtyOpen(opts: PtySize & { term?: string; env?: Record<stri
 		const u = opts.user === undefined ? "" : String(opts.user);
 		if (typeof opts.user === "number" ? !Number.isInteger(opts.user) || opts.user < 0 || opts.user > 0xffffffff : !/^[^\0:\n]{0,64}$/.test(u) || (opts.user !== undefined && !u))
 			throw new RangeError(`kwtty: user ${JSON.stringify(opts.user)} is not a uid or a name of 1 to 64 characters without ":", newline or NUL`);
-		// A guest from before USER runs every session as root: it may ignore a request for root or for its default.
-		opt(TTY_OPT_USER | (u === "" || u === "root" || u === "0" ? 0 : TTY_OPT_CRITICAL), enc.encode(u));
+		// A guest from before USER runs every session as root: it may ignore a request for root or for its default
+		// (`asDefault`: the default user's name, asked for by name).
+		opt(TTY_OPT_USER | (u === "" || u === "root" || u === "0" || opts.asDefault ? 0 : TTY_OPT_CRITICAL), enc.encode(u));
 	}
 	if (opts.detach) {
 		if (opts.pipes || opts.connect !== undefined) throw new RangeError("kwtty: only a session on a pty can be detachable");
@@ -953,7 +1031,7 @@ async function readOpened(reader: ReadableStreamDefaultReader<Uint8Array>, parse
 				if (version < 1 || version > TTY_VERSION) throw new PtyError("EPROTO", `kwtty: the guest chose version ${version} (this client speaks 1 to ${TTY_VERSION})`);
 				return { version, features: dv.getUint32(2, true), pid: dv.getUint32(6, true), pts: dv.getUint32(10, true) };
 			}
-			if (f.type === TTY_ERROR) throw new PtyError("EREMOTE", `kwtty: ${new TextDecoder().decode(f.payload)}`);
+			if (f.type === TTY_ERROR) throw remoteError(f.payload);
 			if (f.type === TTY_DATA || f.type === TTY_EXIT || f.flags & TTY_FLAG_CRITICAL)
 				throw new PtyError("EPROTO", `kwtty: frame type ${f.type} before OPENED`);
 		}
@@ -991,19 +1069,58 @@ async function openSession(vsock: Vsock, payload: Uint8Array, opts: SpawnOptions
 	}
 }
 
+/** The guest's default account (kwtty.c DEFAULT_USER); kwtty runs as root where /etc/passwd lacks it. */
+const DEFAULT_USER = "user";
+/** Per kernel (its Vsock) with watchDefaultUser(): whether the default user is settled, and where to warn. */
+const defaultUsers = new WeakMap<object, { log: (msg: string) => void; settled: boolean }>();
+
+/**
+ * Warn once (through `log`) when a program that names no user runs as root
+ * because the guest has no account `user`. The first such spawn asks for
+ * `user` by name (not critical, so a guest from before USER runs it as root
+ * as always), and kwtty's "no user user" means the account is missing: the
+ * warning, then the same OPEN with the default. Later spawns send the
+ * default as before. For kernels that boot a distro image (the base shell
+ * is root's by design).
+ */
+export function watchDefaultUser(vsock: Vsock, log: (msg: string) => void): void {
+	defaultUsers.set(vsock, { log, settled: false });
+}
+
+/** openSession() for a program (OPEN built by `payload`), with watchDefaultUser()'s check while it is not settled. */
+async function openProgram(vsock: Vsock, payload: (asDefault: boolean) => Uint8Array, opts: SpawnOptions) {
+	const w = opts.user === undefined ? defaultUsers.get(vsock) : undefined;
+	if (!w || w.settled) return openSession(vsock, payload(false), opts);
+	const start = performance.now();
+	try {
+		const s = await openSession(vsock, payload(true), opts);
+		w.settled = true;
+		return s;
+	} catch (e) {
+		if (!(e instanceof PtyError && e.code === "EREMOTE" && e.message === `kwtty: no user ${DEFAULT_USER}`)) throw e;
+		if (!w.settled) {
+			w.settled = true;
+			w.log(`[host] distro: the image has no account "${DEFAULT_USER}", so exec() and spawn() run programs as root; pass user: "root" to run as root without this warning, or add the account to the image`);
+		}
+		const timeout = opts.timeout ?? DEFAULT_TIMEOUT_MS;
+		return openSession(vsock, payload(false), { ...opts, timeout: Math.max(1, timeout - (performance.now() - start)) });
+	}
+}
+
 /**
  * Run `file` with `args` on a new pty in the guest (no file: the user's login
  * shell; a file without "/" is looked up in PATH): connect to the guest's
  * kwtty server (retrying while it is not up yet), send OPEN, and wait for
  * OPENED. Rejects with a PtyError (ETIMEDOUT, EREMOTE with the guest's
- * message, e.g. a failed exec or chdir, EPROTO, ABORTED, ECONNRESET,
- * ECONNABORTED), or a RangeError for bad options.
+ * message, e.g. a failed exec or chdir, which `stage` and `guestCode` tell
+ * apart, EPROTO, ABORTED, ECONNRESET, ECONNABORTED), or a RangeError for
+ * bad options.
  */
 export async function spawnPty(vsock: Vsock, file?: string, args: readonly string[] = [], opts: PtyOptions = {}): Promise<Pty> {
 	const size: PtySize = { cols: opts.cols ?? DEFAULT_COLS, rows: opts.rows ?? DEFAULT_ROWS, xpixel: opts.xpixel, ypixel: opts.ypixel };
 	const { detachable, detachTimeout, ...rest } = opts;
 	const detach = detachable ? { id: newSessionId(), timeout: detachTimeout } : undefined;
-	const s = await openSession(vsock, encodeTtyOpen({ ...rest, ...size, file, args, detach }), opts);
+	const s = await openProgram(vsock, (asDefault) => encodeTtyOpen({ ...rest, ...size, file, args, detach, ...(asDefault ? { user: DEFAULT_USER, asDefault } : {}) }), opts);
 	// A guest without DETACH ignored the option: an ordinary session.
 	const id = detach && s.opened.features & TTY_FEATURE_DETACH ? detach.id : undefined;
 	return new PtySession(s.conn, s.reader, s.writer, s.parser, s.opened, size, vsock, id);
@@ -1054,7 +1171,9 @@ export async function attachPty(vsock: Vsock, session: string | TtySessionSnapsh
  * guest without PIPES (a kernel from before them) refuses it: EREMOTE.
  */
 export async function spawnSubprocess(vsock: Vsock, file?: string, args: readonly string[] = [], opts: SpawnOptions = {}): Promise<Subprocess> {
-	const s = await openSession(vsock, encodeTtyOpen({ ...opts, cols: 0, rows: 0, file, args, pipes: true }), opts);
+	// Not in the type, but plain JavaScript can pass it: refuse rather than open a session that does not survive a restore.
+	if ((opts as PtyOptions).detachable) throw new RangeError("kwtty: only a session on a pty can be detachable");
+	const s = await openProgram(vsock, (asDefault) => encodeTtyOpen({ ...opts, cols: 0, rows: 0, file, args, pipes: true, ...(asDefault ? { user: DEFAULT_USER, asDefault } : {}) }), opts);
 	return new PipeSession(s.conn, s.reader, s.writer, s.parser, s.opened);
 }
 

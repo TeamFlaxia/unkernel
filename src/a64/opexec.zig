@@ -230,6 +230,49 @@ pub fn jitGeneric(x: u64, cpu: u64, raw: u64, pc: u64) callconv(.c) u64 {
     };
 }
 
+/// jitGeneric for the scalar FP and AdvSIMD arithmetic groups (fp.zig,
+/// simd_arith.zig): the FP forms compiled code calls past their fast
+/// paths (jit/generic.zig `fpSlow`, jit/vec.zig `vecFpSlow`: NaN, infinite
+/// and tiny operands, FZ, DN, a directed rounding mode) and the call-only
+/// words of those groups (jit/emit.zig `generic`). The group file is
+/// entered directly instead of through execGeneric's decode of every group
+/// (an FADD .2d with a NaN lane 59-66 ns per call there, 31-34 ns here;
+/// a64/jit.md). The same results, return values and statistics as
+/// jitGeneric; other words go to jitGeneric.
+pub fn jitFp(x: u64, cpu: u64, raw: u64, pc: u64) callconv(.c) u64 {
+    const cp: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu)));
+    const inst: u32 = @truncate(raw);
+    const g = decode.route(inst);
+    if (g != .fp and g != .simd_arith) return jitGeneric(x, cpu, raw, pc);
+    if (kwemu.stats_on) {
+        kwemu.countGenWord(cp, inst, true);
+        kwemu.count(cp, "generic_ops", 1);
+        cp.priv.stats.jit.hb_gen[tier.Ax.gen_class + tier.genClass(inst)] += 1;
+        cp.priv.stats.op_hist[tier.fp_base + tier.fpForm(inst)] += 1;
+        kwemu.countGenWord(cp, inst, false);
+    }
+    const xs: [*]u64 = @ptrFromInt(@as(usize, @intCast(x)));
+    const regs: *Regs = @ptrCast(@alignCast(xs));
+    regs.pc = pc;
+    const s: c.St = .{ .r = regs, .h = &cp.priv.hart, .m = cp };
+    // vector three same, opcode 11xxx: the FP forms (simd_arith.exec's own
+    // route to them, skipped)
+    const e = (if (inst & 0x9f20_c400 == 0x0e20_c400)
+        @call(.never_inline, @import("simd_fp.zig").threeSame, .{ s, inst })
+    else if (g == .fp)
+        @call(.never_inline, @import("fp.zig").exec, .{ s, inst })
+    else
+        @call(.never_inline, @import("simd_arith.zig").exec, .{ s, inst })) catch return 1;
+    if (e != .next) return 1;
+    regs.pc +%= 4; // as decode.exec
+    if (cp.priv.smc != 0) {
+        cp.priv.smc = 0;
+        return 2;
+    }
+    xs[ops.zr] = 0;
+    return 0;
+}
+
 noinline fn ldrV(cpu: *Cpu, x: [*]u64, w: u64, imm: u64) Next {
     const b = slot(x, w, 2);
     const base = b.*;

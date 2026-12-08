@@ -35,6 +35,7 @@ import { KW } from "../kw.ts";
 import { useStore, type Options as Opts } from "../store.ts";
 import { autoFont } from "../ui.ts";
 import { chooseExitNode } from "../tailscale.ts";
+import { THEMES, setTheme, useTheme } from "../themes/index.ts";
 import { StorageQuota, useStorageEstimate } from "./StorageQuota.tsx";
 
 /** A field changed: the store's option of its name, or the font size (applied at once). */
@@ -485,16 +486,32 @@ export function FontSize() {
 	);
 }
 
-export function Theme() {
-	const theme = useStore((s) => s.theme);
+/** The desktop theme (themes/index.ts): applied at once, without a reload. */
+export function DesktopTheme() {
+	const { id } = useTheme();
 	return (
 		<fieldset className="flex max-w-sm flex-col gap-1.5">
+			<legend className="mb-1.5 text-[11.5px] text-faint">Desktop</legend>
+			<div className="flex flex-wrap gap-x-5 gap-y-1" role="radiogroup" id="opt-desktop">
+				{THEMES.map((t) => <Radio key={t.id} id={`opt-desktop-${t.id}`} value={t.id} current={id} label={t.name} onPick={() => void setTheme(t.id)} />)}
+			</div>
+		</fieldset>
+	);
+}
+
+/** Auto, Dark, Light; dimmed with a note under a desktop theme of one colour scheme (themes/types.ts scheme), where it still sets the other themes' look. */
+export function Theme() {
+	const theme = useStore((s) => s.theme);
+	const { scheme } = useTheme();
+	return (
+		<fieldset className="flex max-w-sm flex-col gap-1.5" aria-describedby={scheme ? "opt-theme-note" : undefined}>
 			<legend className="mb-1.5 text-[11.5px] text-faint">Theme</legend>
-			<div className="flex flex-wrap gap-x-5 gap-y-1" role="radiogroup" id="opt-theme">
+			<div className={`flex flex-wrap gap-x-5 gap-y-1 ${scheme ? "opacity-60" : ""}`} role="radiogroup" id="opt-theme">
 				<Radio id="opt-theme-auto" name="theme" value="auto" current={theme} label="Auto" />
 				<Radio id="opt-theme-dark" name="theme" value="dark" current={theme} label="Dark" />
 				<Radio id="opt-theme-light" name="theme" value="light" current={theme} label="Light" />
 			</div>
+			{scheme && <p id="opt-theme-note" className="text-[11.5px] text-faint">This desktop has a {scheme} look only; the setting applies to the other desktops.</p>}
 		</fieldset>
 	);
 }

@@ -30,7 +30,7 @@
 // - Names are UTF-8: a name that is not (in a walk, create, rename, ...)
 //   is answered EILSEQ, never decoded lossily, so two names cannot alias.
 // - Inode numbers (qid.path) are the backend's (dev, ino), else a hash of
-//   the path. qid.version is the backend's `version`, else from mtime and
+//   the path; the export root's is always the hash (inode()). qid.version is the backend's `version`, else from mtime and
 //   size; 0 makes the guest read the file uncached (computed files).
 // - A fid holds the path it was walked to, and the backend resolves that
 //   path one name at a time. A name is only below the export while every
@@ -326,9 +326,11 @@ function under(path: string, prefix: string): boolean {
 	return prefix === "/" || path === prefix || (path.startsWith(prefix) && path[prefix.length] === "/");
 }
 
-/** qid.path: the backend's (dev, ino), else a 63-bit hash of the path with the top bit set (two FNV-1a). */
+/** qid.path: the backend's (dev, ino), else a 63-bit hash of the path with the top bit set (two FNV-1a).
+ * The export root always gets the hash: Linux keeps a 9p mount's root inode for the mount's life, so a guest
+ * restored from a snapshot onto another host directory would find its root ESTALE if it had the old number. */
 function inode(path: string, ino: number | bigint | undefined, dev: number | bigint | undefined): number | bigint {
-	if (ino !== undefined) return dev !== undefined && dev !== 0 && dev !== 0n ? BigInt.asUintN(64, (BigInt(dev) << 40n) ^ BigInt(ino)) : ino;
+	if (ino !== undefined && path !== "/") return dev !== undefined && dev !== 0 && dev !== 0n ? BigInt.asUintN(64, (BigInt(dev) << 40n) ^ BigInt(ino)) : ino;
 	let a = 0x811c9dc5, b = 0x050c5d1f;
 	for (let i = 0; i < path.length; i++) {
 		const c = path.charCodeAt(i);

@@ -10,8 +10,11 @@ jc.Jit(@This())`). `tier.run` enters the compiled code. Built with
 decoded ops, pc and cpu-relative offsets, uses MVP instructions plus
 memory64 and, where the host compiles it (`kw_host_jit_caps` bit 5,
 `jc.cap_simd`), fixed-width SIMD, and where its relaxed multiply-adds are
-fused (bit 6, `jc.cap_fma`, `jc.fma_ok`) `relaxed_madd`/`relaxed_nmadd`;
-every module starts with the `cpu == 0` early return of the compile window.
+fused (bit 6, `jc.cap_fma`, `jc.fma_ok`) `relaxed_madd`/`relaxed_nmadd`.
+With bit 10 (`jc.cap_wide_mul`), UMULH and SMULH take the high word of
+`i64.mul_wide_u` and `i64.mul_wide_s`. Otherwise they use 32-bit partial
+products. Every module starts with the `cpu == 0` early return of the
+compile window.
 
 What is translated:
 
@@ -21,18 +24,21 @@ What is translated:
 | `bits.zig` | ubfm, sbfm, bfm, extr, variable shifts, madd, maddl, umulh, smulh, udiv, sdiv, rev1 |
 | `mem.zig` | every load and store kind |
 | `branch.zig` | side exits, terminators, b_f/bl_f, br/blr, goto; the region hooks `selfLoop`, `targets`, `memberTail`, `indirect` |
-| `generic.zig` | frequent `generic` ops inline: FP/general moves, MOVI, DUP, UMOV, INS, vector logic, MRS of FPCR/FPSR/NZCV/DCZID, FCMP, scalar FP arithmetic and conversions with fast paths, loads into XZR |
+| `generic.zig` | frequent `generic` ops inline: FP/general moves, MOVI, DUP, UMOV, INS, vector logic, MRS of FPCR/FPSR/NZCV/DCZID, FCMP, scalar FP arithmetic and conversions with fast paths, loads into XZR, SVC |
 | `atomic.zig` | exclusives, LDAR/STLR, LSE LD<op>/SWP/CAS, CLREX, barriers, DC ZVA |
-| `vec.zig` | with SIMD: integer AdvSIMD, AdvSIMD FP fast paths, permutes, LD1/ST1 and V-register pairs, AES, PMULL, SHA1, SHA256, SHA512 |
+| `vec.zig` | with SIMD: integer AdvSIMD, AdvSIMD FP fast paths, permutes, LD1-4/ST1-4 (multiple structures), LD1/ST1 single lane, LD1R, V-register pairs, AES, PMULL, SHA1, SHA256, SHA512, SHA3 |
+| `crc.zig` | CRC32B/H/W/X, CRC32CB/CH/CW/CX |
 | `emit.zig` | the core's hooks, family dispatch, `generic` calls |
 | `common.zig` | locals, slot access, `Use` helpers |
 | `kindtest.zig`, `tests.zig` | test helpers and the core's tests |
 
-The other `generic` ops (LD2-4/ST2-4, the rest of AdvSIMD
+The other `generic` ops (LD2-4/ST2-4 single lane and replicate, the rest of AdvSIMD
 (also all of it without SIMD), other system ops, exclusive pairs, CASP,
-SHA3, FP off its fast path) are calls of the reference interpreter through the
+FP off its fast path) are calls of the reference interpreter through the
 kernel's function table (Generic ops, below); a host without the table
-hands them back and a block is compiled up to its first one.
+hands them back and a block is compiled up to its first one. Words the
+reference always traps on (BRK, HVC and the rest of exception generation
+but SVC, UDF and unallocated space) are handed back without a call.
 
 ## How compiled code runs (`tier.run`)
 
@@ -47,7 +53,9 @@ hands them back and a block is compiled up to its first one.
   regs.pc; a side exit at op k (`code_side + k`) refunds the rest of
   `jc.lastBlock` (a region's own side exits refund themselves and return
   `code_done_side`); then the interrupt poll and epoch check of every
-  block end, and `noteExit` (region growth). With chaining (kwemu.md,
+  block end, and `noteExit` (region growth). `jc.code_syscall` (an SVC,
+  the last op of its block, retired; pc past it, nothing to refund):
+  `run` returns KW_EV_SYSCALL as `trapEvent` would. With chaining (kwemu.md,
   Regions) the module that returns may be a later one that compiled code
   entered itself: `jc.lastBlock` and `jc.lastSlot` name it, and jl counts
   everything it ran.
@@ -248,7 +256,15 @@ Compiled code calls `opexec.jitGeneric(x, cpu, raw, pc)` with
 imports as `env.table` (funcref, table64 unless lowered). The host offers
 it with caps bit 4 (`jc.cap_table`; `jc.table_ok` per CPU). jitGeneric
 has the type of a compiled function (four i64, an i64 result), so no
-other import or export is needed.
+other import or export is needed. Words of the scalar FP and AdvSIMD
+arithmetic groups (`decode.route` .fp, .simd_arith) call `opexec.jitFp`
+instead, as do the FP fast paths' slow paths (`fpSlow`, `vecFpSlow`): the
+same results and return values, but it enters the group file (for the
+vector three-same FP forms simd_fp.threeSame) directly rather than
+through `execGeneric`'s inlined decode of every group. Per call, in a
+wasm loop of 1M calls (2026-12-05, Node 24, loaded host): FADD .2d with
+a NaN lane 59-66 ns through jitGeneric, 31-34 ns through jitFp; FADD D
+with a NaN 31-33 and 23-25 ns; FMADD D with a NaN 27-30 and 21-28 ns.
 
 - Around the call: lazy NZCV is materialised and every register slot the
   module writes is stored (`Emit.use`); after it the register locals are
@@ -267,17 +283,26 @@ other import or export is needed.
 needed), chosen from a stats kernel's counts: FMOV between general and FP
 registers (W/S, X/D, X/V.D[1]), UMOV, INS (general) of a 64-bit lane, DUP
 (general), MOVI/MVNI (and FMOV vector immediate), AND/BIC/ORR/ORN/EOR
-(vector), MRS of FPCR, FPSR, NZCV and DCZID_EL0, FCMP/FCMPE (hands back on
-a NaN operand or with FPCR.FZ). musl's soft long double in printf and its
-memset are the main users.
+(vector), MRS of FPCR, FPSR, NZCV and DCZID_EL0, FCMP/FCMPE and
+FCCMP/FCCMPE (an executed comparison hands back on a NaN operand or a
+subnormal operand with FPCR.FZ set). musl's soft long double in printf and its
+memset are the main users. SVC (any immediate) leaves with pc past it and
+`jc.code_syscall` (How compiled code runs), no call and no hand-back.
 
-**Scalar FP fast paths** (`fpFast`, `cvtz`): FADD, FSUB, FMUL, FDIV, FSQRT,
-FMAX, FMIN, FMAXNM, FMINNM, FMADD, FMSUB, FNMADD, FNMSUB (S, D), SCVTF, UCVTF
-(W/X to S/D), FCVTZS, FCVTZU (S/D to W/X), FCVT (S to D, D to S) inline,
+**Scalar FP fast paths** (`fpFast`, `fpToInt`, `frint`): FADD, FSUB, FMUL,
+FNMUL, FDIV, FSQRT, FMAX, FMIN, FMAXNM, FMINNM, FMADD, FMSUB, FNMADD, FNMSUB
+(S, D), SCVTF, UCVTF (W/X, also fixed point, or S/D as the scalar AdvSIMD
+form, to S/D), FCVTZS, FCVTZU (S/D to W/X, also fixed point, or to S/D),
+FCVTNS/NU, FCVTPS/PU, FCVTMS/MU, FCVTAS/AU (S/D to W/X), FRINTN, FRINTP,
+FRINTM, FRINTZ, FRINTA, FRINTX, FRINTI (S, D), FCVT (S to D, D to S) inline,
 bit-exact with fparith.zig, with the interpreter call on the rest; FMOV,
 FABS, FNEG (register), FMOV (immediate) and FCSEL need no slow path. The
-arithmetic fast path needs FPCR.RMode = nearest and FZ = 0. FADD, FSUB,
-FMUL, FDIV and FSQRT check only the result: a normal number away from both
+arithmetic fast path needs FPCR.RMode = nearest. Contiguous scalar FCVT
+and min/max operations can stay in binary32 when their inputs are signed
+zeros or in-range normals exactly representable in that precision. The
+emitter restores the final S or D width of each destination. With FZ set, it also
+checks operands for subnormals. FADD, FSUB, FMUL, FDIV and FSQRT check
+that a normal result is away from both
 ends of the range is no NaN, infinity or tiny value, and with FZ = 0 a
 denormal operand raises nothing, so IXC is the only flag that can arise
 and wasm's result is Arm's. The hot path is one test and branch: such a
@@ -288,25 +313,49 @@ either for FMUL), and with FPSR.IXC clear IXC is computed exactly: TwoSum
 for FADD/FSUB, the exact product in double for single FMUL/FDIV/FSQRT,
 significant bits for SCVTF/UCVTF, the round trip for FCVT to single;
 double FMUL/FDIV/FSQRT call the interpreter then. Scalar
-FMAX/FMIN/FMAXNM/FMINNM run inline via wasm min/max when FPCR.FZ = 0 and
-the result is not NaN. Scalar FMADD/FMSUB/FNMADD/FNMSUB run inline while
+FMAX/FMIN/FMAXNM/FMINNM run inline via wasm min/max for non-NaN results
+with no subnormal operands when FZ is set. Scalar FMADD/FMSUB/FNMADD/FNMSUB run inline while
 FPCR allows fast path and FPSR.IXC is already set, with operands in range
-or ±0.0, all in one test (a branch on IXC alone first made the IXC-set
-path about 12% slower, 2026-11-24): single promotes to f64 and rejects
+or ±0.0 (one test of FPCR and the operands, IXC checked with the result: a
+branch on IXC alone first made the IXC-set path about 12% slower,
+2026-11-24): single promotes to f64 and rejects
 exact ties (`0x1000_0000`); double uses Dekker TwoProd + Knuth TwoSum over
 bounded exponents (`580..1460`) and rejects exact powers of two or errors
-near 0.5 ULP. Where the host's multiply-adds are fused (`jc.fma_ok`), the
+near 0.5 ULP. An exact zero result takes the path with any FPSR (single: a
+zero sum in f64; double: non-zero operands with the result and both errors
+zero, so +0). Where the host's multiply-adds are fused (`jc.fma_ok`), the
 four forms are instead lane 0 of `f64x2`/`f32x4.relaxed_madd` or
-`relaxed_nmadd` over the operands broadcast to every lane (`fmaFused`): no
-operand checks, one test of FPCR, FPSR.IXC set and a result in range
-(which rules out NaN and infinite operands), behind it an exact zero (zero
-addend and a zero factor, looked at only for a zero result), else the
+`relaxed_nmadd` over the operands broadcast to every lane (`fmaFused`):
+FPCR, FPSR.IXC and a result in range (which rules out NaN and infinite
+operands), or an exact zero (zero addend and a zero factor, or factors
+whose biased exponents add up to at least 151 or 1076, so that a zero result
+is an exact cancellation). With FZ set, the result in range also needs
+operands that are not subnormal, and an exact zero calls the interpreter:
+checking its operands as well cost about 70 module bytes per op, enough
+that a region of glibc `sin` no longer grew within the 32 KiB emit
+buffer (np.sin on float64 5-7% slower, 2026-12-05). Other cases use the
 interpreter; with IXC clear it is a call as before (2026-12-01, i7-10700K,
 a loop of 32 FMADDs: double 103 to 529 MIPS, single 226 to 442 with IXC
 set; IXC clear 27.1 against 27.5 and 30.9 against 31.0; kbench `fp` 309 to
-562). FCVTZS/FCVTZU do all of toFixed inline (NaN to 0, saturation, IOC);
-only FZ calls. The slow path stores only the operands the interpreter reads
+562). FCVTZS/FCVTZU and the other FCVT*[SU] do all of toFixed inline (NaN
+to 0, saturation, IOC) under any RMode, rounding in binary64 first; they
+call the interpreter for subnormal inputs with FZ set. FRINT* round in
+binary64 (FRINTA: the truncation, one more away from zero when the cut
+fraction is at least a half; FRINTX and FRINTI pick by FPCR.RMode, FRINTX
+ORs in IXC when the value changed) and call the interpreter only for a NaN
+or, with FZ set, a denormal operand. FNMUL is FMUL's path with the written
+sign flipped; the fixed-point forms scale by 2^fbits, which is exact. The slow path stores only the operands the interpreter reads
 and loads only what it writes.
+
+**CRC32** (`crc.zig`; while the compiling CPU has CRC32 enabled, else a
+call that raises ILLEGAL): slicing-by-8 over `jc.CrcTab` (cpu-relative,
+filled by `jitcore.init`, 8 KiB per polynomial): one `i64.load32_u` per
+data byte of Wn ^ data, all independent, XORed (CRC32B 44 module bytes,
+CRC32X 167). Carry-less multiply with Barrett reduction (core.bitmanip's
+multiply-and-mask products) ran a dependent CRC32X loop at 52M steps/s
+against the tables' 127M (2026-12-05, Node 24, i7-10700K). A guest
+checksum loop (four CRC32X per 32 bytes, CRC-32 and CRC-32C) ran at 41
+MIPS with interpreter calls and 245 MIPS inline.
 
 **Loads into XZR.** The tier leaves an integer load whose Rt (or Rt2) is
 XZR `generic` (slot 32 is XZR for the ops). Compiled code runs it as its
@@ -315,11 +364,11 @@ padding register so (`ldp xzr, x30, [sp], #16`).
 
 ## Atomics in compiled code (`atomic.zig`)
 
-Inline: LDAR, STLR, LDXR, LDAXR, STXR, STLXR (B, H, W, X), LD<op> and SWP
-(every size and operation), CAS (every size), CLREX, DMB and DSB (SMP:
-`c.barrier`'s seq_cst RMW of Hart.fence_word; on one CPU the tier makes
-them `nop`), ISB (nothing: the block ends after it and `run` checks the
-epoch) and DC ZVA. Pairs (LDXP, STXP, LDAXP, STLXP) and CASP stay calls
+Inline: LDAR, LDAPR (as LDAR), STLR, LDXR, LDAXR, STXR, STLXR (B, H, W,
+X), LD<op> and SWP (every size and operation), CAS (every size), CLREX,
+DMB and DSB (SMP: `c.barrier`'s seq_cst RMW of Hart.fence_word; on one
+CPU the tier makes them `nop`), ISB (nothing: the block ends after it
+and `run` checks the epoch) and DC ZVA. Pairs (LDXP, STXP, LDAXP, STLXP) and CASP stay calls
 (no measured workload runs them). LSE forms are translated only while the
 compiling CPU has LSE enabled.
 
@@ -361,27 +410,78 @@ exactly that meaning.
 
 - **Lane ops.** Three same (ADD, SUB, CMEQ, CMTST, CMGT, CMGE, CMHI, CMHS
   (64-bit unsigned compares with the sign bits flipped: wasm has no
-  unsigned i64x2 compare), [SU]MAX, [SU]MIN, MUL, MLA, MLS, URHADD,
-  USHL/SSHL on S and D lanes (lane by lane in i64; B and H lanes are
-  calls); scalar D forms), pairwise ADDP/[SU]MAXP/[SU]MINP, ADDP (scalar),
-  across lanes (ADDV, [SU]MAXV, [SU]MINV by halving shuffles), two-reg
-  misc (CNT, NOT, ABS, NEG, compares with zero), shift by immediate
-  ([SU]SHR, [SU]SRA, SHL, SLI, SRI, [SU]SHLL(2), SHRN(2); a right shift by
-  the element size, which wasm takes modulo, is folded at decode), three
-  different ([SU]MULL, [SU]MLAL, [SU]MLSL by extmul; [SU]ADDL/SUBL/ADDW/
-  SUBW), by element (MUL, MLA, MLS, [SU]MULL, [SU]MLAL, [SU]MLSL, FMUL,
+  unsigned i64x2 compare), [SU]MAX, [SU]MIN, MUL, MLA, MLS (B lanes: the
+  low bytes of extmul of both halves), URHADD (S lanes: (a | b) - ((a ^
+  b) >> 1)), USHL/SSHL and URSHL/SRSHL (S and D lanes lane by lane in
+  i64; B and H lanes a multiply by 2^count from a swizzle table, the
+  product's low half for left shifts, its high half for right ones);
+  scalar D forms; [SU]HADD, SRHADD, [SU]HSUB without a wider
+  intermediate ((a & b) + ((a ^ b) >> 1) and its relatives), [SU]ABD,
+  [SU]ABA as max - min, PMUL by eight masked shifts), pairwise
+  ADDP/[SU]MAXP/[SU]MINP, ADDP (scalar), across lanes (ADDV, [SU]MAXV,
+  [SU]MINV by halving shuffles; [SU]ADDLV by extadd_pairwise into i32
+  lanes, S lanes extended to i64), two-reg misc (CNT, NOT, ABS, NEG,
+  compares with zero, also their scalar D forms; SHLL(2); [SU]ADDLP and
+  [SU]ADALP (extadd_pairwise; S lanes in i64), CLZ and CLS (nibble table
+  swizzles, widened by halves), RBIT), shift by immediate ([SU]SHR,
+  [SU]SRA, [SU]RSHR, [SU]RSRA (adding bit k - 1 of the operand), SHL,
+  SLI, SRI, [SU]SHLL(2), SHRN(2), RSHRN(2); a right shift by the element
+  size, which wasm takes modulo, is folded at decode), three different
+  ([SU]MULL, [SU]MLAL, [SU]MLSL by extmul; [SU]ADDL/SUBL/ADDW/SUBW;
+  [SU]ABDL, [SU]ABAL; [R]ADDHN(2), [R]SUBHN(2) by a shuffle of the high
+  halves), by element (MUL, MLA, MLS, [SU]MULL, [SU]MLAL, [SU]MLSL, FMUL,
   FMLA, FMLS), BSL/BIT/BIF, ORR/BIC (immediate), SMOV, INS (general) of
   B/H/S lanes.
-- **AdvSIMD FP fast paths.** Vector FADD, FSUB, FMUL, FDIV, FMAX, FMIN,
+- **Saturating forms** (vector and scalar): [SU]QADD, [SU]QSUB (B, H lanes
+  wasm's `add_sat`/`sub_sat`, S, D lanes carry and overflow bits),
+  SQDMULH, SQRDMULH (also by element; H SQRDMULH is `q15mulr_sat_s`),
+  SQABS, SQNEG, SQXTN, UQXTN, SQXTUN (2), SQSHL, UQSHL, SQSHLU (immediate),
+  SQ[R]SHRN, UQ[R]SHRN, SQ[R]SHRUN (2) (the wide lanes clamped, then
+  packed), SQDMULL, SQDMLAL, SQDMLSL (also by element). FPSR.QC is exact:
+  a v128 nonzero in exactly the saturated lanes (a mask, or the result
+  xor the wrapped one), inactive lanes cleared, ORs QC in behind one
+  `any_true` branch. SUQADD, USQADD and the shifts by register stay calls.
+- **AdvSIMD FP fast paths.** Vector FADD, FADDP, FSUB, FMUL, FDIV, FMAX, FMIN,
   FMAXNM, FMINNM, FSQRT, FCMEQ, FCMGE, FCMGT, compares with zero (2S, 4S,
-  2D), FABS, FNEG (all bits, no fast-path guard), single-precision FMLA/FMLS
-  (vector and by-element, computed in f64x2 without double rounding; where
-  the host's multiply-adds are fused, `relaxed_madd`/`relaxed_nmadd` for
-  2S, 4S and also 2D, each lane in range or an exact zero), and
-  2S/4S SCVTF/UCVTF (FPCR and FPSR.IXC checks only) and FCVTZS/FCVTZU
+  2D), FABS, FNEG (all bits, no fast-path guard), FMLA/FMLS (vector and
+  by-element: 2S/4S promoted to f64x2, 2D uses the scalar TwoProd and
+  TwoSum method lane by lane. Where the host multiply-adds are fused,
+  all three use `relaxed_madd`/`relaxed_nmadd`), and
+  2S/4S SCVTF/UCVTF (when IXC is clear, all active integer magnitudes
+  must be at most 2^24) and FCVTZS/FCVTZU
   (per-lane range checks); the arithmetic checks each lane for a normal
-  exponent or an exact zero, and Q = 0 neutralizes inactive high lanes. Off the fast path, `vecFpSlow`
-  stores only the V registers read and calls `opexec.jitGeneric` without
+  exponent or an exact zero, and checks active operand lanes for
+  subnormals with FPCR.FZ set. FADDP shuffles adjacent pairs into
+  the same add path. Q = 0 keeps inactive source lanes out of the checks.
+  Fused FMLA/FMLS also admits exact power-of-two scaling with a zero addend
+  with IXC clear. Runs of 3–16 full-width single-precision adds, pairwise
+  adds, subtracts and fused multiply-adds share one input range check when
+  IXC is sticky. Each multiply takes its factors from outside the run.
+  Individual FADDPs also accept all-zero results with IXC clear, and
+  FMLA/FMLS accepts zero multiplicands with zero addends after checking
+  the result and FZ inputs.
+  Other input ranges and FP modes execute the individual checked operations.
+  The same paths run FABD (FSUB's guard), FACGE/FACGT (FCMGE/FCMGT of
+  absolute values), FMAXP, FMINP, FMAXNMP, FMINNMP (FMAX's guard over the
+  pairs), and the scalar forms FCMEQ, FCMGE, FCMGT (register and #0),
+  FCMLE/FCMLT #0, FACGE, FACGT, FABD, FMUL/FMLA/FMLS by element, FADDP,
+  FMAXP, FMINP, FMAXNMP, FMINNMP (S, D) with lane 0 broadcast to every lane
+  and only lane 0 kept. FMAXV, FMINV, FMAXNMV, FMINNMV reduce by halving
+  when no lane is a NaN (FZ: a denormal). FRINTN/M/P/Z (wasm
+  nearest/floor/ceil/trunc), FRINTA (trunc, then away from zero where the
+  cut fraction is at least 1/2), FRINTX and FRINTI (by FPCR.RMode; FRINTX
+  ORs in IXC) for lanes that are not NaNs (FZ: denormals). FCVT{N,M,P,A}{S,U}
+  (and FCVTZ* on D lanes, lane by lane) round the same way, take the path
+  when every rounded lane is in the integer range, and OR in IXC where a
+  lane was not integral. SCVTF/UCVTF on D lanes convert lane by lane: exact
+  for integers of at most 53 significant bits, else with RMode nearest and
+  IXC ORed in. FCVTL(2) (S to D) needs no NaN (FZ: denormal) lane; FCVTN(2)
+  (D to S) needs RMode nearest and every result a normal single with
+  biased exponent 2..253 or a zero from a zero, and ORs in IXC unless the
+  round trip is exact. Half-precision FCVTN/FCVTL, FCVTXN, FMULX, the
+  estimates and steps and the fixed-point conversions are calls.
+  Off the fast path, `vecFpSlow`
+  stores only the V registers read and calls `opexec.jitFp` without
   spilling unrelated locals.
 - **Permutations.** UZP, ZIP, TRN, EXT, REV16/32/64, DUP (element), INS
   (element), XTN(2) and SHRN(2)'s packing are one `i8x16.shuffle` each;
@@ -389,10 +489,11 @@ exactly that meaning.
   decode on numbered bytes, so they are the reference's by construction.
   TBL/TBX: `i8x16.swizzle` per table register on the index minus 16 j
   (swizzle gives 0 from 16 on, TBL's rule), TBX a bitselect.
-- **Loads and stores.** LD1/ST1 (1-4 registers, one lane), LD1R,
-  LDP/STP/LDNP/STNP of S, D and Q: one TLB check over the whole access
-  (else handed back), then v128 loads and stores, writeback last. LD2-4/
-  ST2-4 are calls.
+- **Loads and stores.** LD1-4/ST1-4 (multiple structures, 1-4 registers),
+  LD1/ST1 (one lane), LD1R, LDP/STP/LDNP/STNP of S, D and Q: one TLB check
+  over the whole access (else handed back), then v128 loads and stores
+  (with byte shuffles for LD2-4/ST2-4), writeback last. LD2-4/ST2-4 single
+  lane and replicate are calls.
 - **AES.** Table lookups in `jc.AesTab` (cpu-relative, filled from core.aes
   by `jitcore.init`). AESE/AESD do AddRoundKey and leave the state pending
   in a v128 scratch (`vec.Ext`); if the next op is AESMC (AESIMC) of that
@@ -406,8 +507,8 @@ exactly that meaning.
   carry-less product core.bitmanip's multiply-and-mask sequence.
 - **SHA**: SHA1C/P/M and SHA256H/H2 run their four rounds on i32 locals
   (`l_w`), renaming state words instead of moving them; SHA512H/H2 on i64
-  locals; SHA1H and the schedule updates are lane operations. RAX1, EOR3,
-  BCAX, XAR stay calls (OpenSSL does not use them here).
+  locals; SHA1H and the schedule updates are lane operations. EOR3, BCAX,
+  RAX1, XAR are v128 logic and rotates (while the CPU has SHA3).
 
 ## Tests
 
@@ -432,8 +533,12 @@ exactly that meaning.
   later passes hit the TLB. vec.zig draws every class with random fields
   (so reserved and untranslated neighbours too) between MOVI edge vectors,
   AES pairs as OpenSSL writes them plus every broken pairing, and the
-  translated AdvSIMD FP forms (and FADDP) over FP edge lanes with random
-  Q and sz.
+  translated AdvSIMD FP forms over FP edge lanes (also rounding ties,
+  integer limits, single precision's ends) with random
+  Q and sz, every rounding mode, FPSR read back, and the saturating forms
+  and SHA3 over lane and narrow-range
+  end values (some saturating only in inactive lanes), with FPSR cleared
+  before and read after most of them.
   generic.zig's forms and the FP fast paths run over FP edge values with
   random FPCR, reading FPSR after half the ops (the end state alone hid a
   missing IXC). atomic.zig mixes monitor sequences, CAS made to pass, and

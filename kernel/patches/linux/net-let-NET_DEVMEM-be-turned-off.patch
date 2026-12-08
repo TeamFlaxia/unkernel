@@ -5,8 +5,8 @@ Subject: [PATCH] net: let NET_DEVMEM be turned off
 
 NET_DEVMEM is def_bool y whenever DMA_SHARED_BUFFER and PAGE_POOL are,
 so a kernel that has dma-buf only because DRM selects it also builds
-devmem TCP and the genalloc library it selects. devmem.h, netmem.h and
-mp_dmabuf_devmem.h already have stubs for !NET_DEVMEM.
+devmem TCP. devmem.h, netmem.h and mp_dmabuf_devmem.h already have
+stubs for !NET_DEVMEM.
 
 Give it a prompt under EXPERT, default y, so that such a kernel can
 leave it out.
@@ -17,14 +17,13 @@ leave it out.
 diff --git a/net/Kconfig b/net/Kconfig
 --- a/net/Kconfig
 +++ b/net/Kconfig
-@@ -67,10 +67,16 @@ config SKB_EXTENSIONS
+@@ -67,9 +67,15 @@ config SKB_EXTENSIONS
  	bool
  
  config NET_DEVMEM
 -	def_bool y
 +	bool "Device memory TCP" if EXPERT
 +	default y
- 	select GENERIC_ALLOCATOR
  	depends on DMA_SHARED_BUFFER
  	depends on PAGE_POOL
 +	help

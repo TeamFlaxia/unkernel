@@ -50,7 +50,7 @@ flags=(-O2 -g0 -Wall -Wextra -Wno-unused-parameter -fPIC -fvisibility=hidden -I 
 strip=()
 [ "$mode" = guest ] && strip=(-s)
 "${cc[@]}" "${flags[@]}" "${strip[@]}" -shared -Wl,-soname,libvulkan_kw.so -o "$out/libvulkan_kw.so" \
-	"$src/icd.c" "$src/link.c" "$src/wsi.c" -lpthread -ldl -lm
+	"$src/icd.c" "$src/link.c" "$src/spirv.c" "$src/wsi.c" -lpthread -ldl -lm
 cat >"$out/kw_icd.json" <<EOF
 {
     "file_format_version": "1.0.0",

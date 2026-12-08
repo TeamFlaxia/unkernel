@@ -46,6 +46,17 @@ static u64 o_lo, o_hi, o_f; /* result low and high 64 bits (or NZCV), FPSR */
         "mrs %[f], fpsr\n\tmsr fpcr, xzr\n\tmov %[lo], x9" \
         : [lo] "=&r"(lo), [f] "=&r"(f) : [a] "r"(a), [fc] "r"(fc), [g] "r"(G) : "x9", "v1"); \
     o_lo = lo; o_hi = 0; o_f = f; }
+/* FJCVTZS writes all of NZCV as well as Wd and the cumulative FPSR. */
+static void fjcvtzs(u64 a, u64 b, u64 c, u64 fc, u64 nz) {
+    (void)c;
+    u64 fs = b & 0x0800009f;
+    __asm__ volatile("mov x9, %[g]\n\tfmov d1, %[a]\n\tmsr nzcv, %[nz]\n\t"
+                     "msr fpcr, %[fc]\n\tmsr fpsr, %[fs]\n\t.inst 0x1e7e0029\n\t"
+                     "mrs %[f], fpsr\n\tmrs %[flags], nzcv\n\tmsr fpcr, xzr\n\tmov %[lo], x9"
+                     : [lo] "=&r"(o_lo), [flags] "=&r"(o_hi), [f] "=&r"(o_f)
+                     : [a] "r"(a), [fc] "r"(fc), [fs] "r"(fs), [nz] "r"(nz), [g] "r"(G)
+                     : "x9", "v1", "cc");
+}
 /* x9/w9 to FP v0 */
 #define IF(name, insn) static void name(u64 a, u64 b, u64 c, u64 fc, u64 nz) { u64 lo, hi, f; (void)b; (void)c; (void)nz; \
     __asm__ volatile("fmov d0, %[g]\n\tfmov v0.d[1], %[g]\n\tmov x9, %[a]\n\tmsr fpcr, %[fc]\n\tmsr fpsr, xzr\n\t" insn "\n\t" \
@@ -138,6 +149,7 @@ static const struct form forms[] = {
     {"fcvtzu.xd64", fcvtzu_xd64, 'd', 1, 0}, {"fcvtzs.xd52", fcvtzs_xd52, 'd', 1, 0},
     {"fmov.ws", fmov_ws, 's', 1, 0}, {"fmov.xd", fmov_xd, 'd', 1, 0},
     {"fmov.sw", fmov_sw, 'w', 1, 0}, {"fmov.dx", fmov_dx, 'x', 1, 0},
+    {"fjcvtzs.wd", fjcvtzs, 'd', 1, 0},
     {"fmov.vx", fmov_vx, 'x', 1, 0},
 };
 #define NFORMS (sizeof forms / sizeof forms[0])

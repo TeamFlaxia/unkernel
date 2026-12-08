@@ -16,9 +16,9 @@ users.
 
 `web/index.html`: the inline error bootstrap, the wallpaper's first paint
 (from localStorage `kw.wallpaper-hint`, before any module runs) and a
-static copy of the desktop as App.tsx first draws it (the console's
-window, the Dock, the top bar with the boot indicator), which React
-replaces in the same frame. In `web/src/` (most files are described at
+splash (a small ring on the page's background, the same under every
+desktop theme; it turns red for a failure before the page module runs),
+which React replaces with the desktop. In `web/src/` (most files are described at
 their top):
 
 - Entry and state: `main.tsx` (entry: config, renders the app, preflight
@@ -50,17 +50,29 @@ their top):
   hci0: Web Bluetooth's devices through an emulated LE controller), `wayland.ts` and `wayland/` (the guest's Wayland apps: wland
   on vsock and kwshm), `sw.ts` (the service worker's registration and the
   update check), `profile.ts` (`/profile.html`).
-- The desktop: `wm.ts` (the window manager), `wmsnap.ts` (the tiles'
-  geometry), `wmfx.ts` (the windows' effects), `appwindows.ts` (which
+- Desktop themes (`themes/`, `types.ts` tells what one is): the page's
+  own look (`unkernel`), `gnome/` and `kde/`, each a stylesheet under
+  `:root[data-desktop="<id>"]` and React parts that take the place of the
+  top bar, the Dock, the launcher and a window's title bar (`App.tsx`,
+  `Window.tsx`). `themes/index.ts` lists them and switches without a
+  reload: Settings, Desktop, kept as `kw.desktop-theme`; `?desktop=<id>` for one
+  load; without a choice, by the device (`DEFAULT_THEME`): iOS on an iPhone or iPad, Android on an Android device, else KDE. The colour theme (dark or light, `data-theme`) is apart from it.
+- The desktop's headless core (`core/`: window manager, commands and
+  shortcuts, app registry, Dock pins, stores; no React, no CSS, nothing of
+  the SDK but types, so `test/desktop.test.ts` runs it under plain Node).
+- The desktop: `wm.ts` (the window manager: the headless core's, `core/`, on
+  the page's `desktop`, bound to React and the page's DOM), `wmsnap.ts`
+  (the tiles' geometry, re-exported from `core/snap.ts`), `wmfx.ts` (the windows' effects), `appwindows.ts` (which
   launcher app a window stands for, and what the chrome calls it),
   `winmenu.tsx` (a window's menu items, shared by its Dock tile and the
   top bar's app menu), `desktop.ts` (the wallpaper), `pins.ts` (the Dock's
-  pins), `keys.ts` (the shortcut table and its dispatch), `terminals.ts`
+  pins: the desktop's, `core/pins.ts`, in the page's types; `apps/index.ts`
+  registers the apps in the desktop's registry), `keys.ts` (the page's commands, registered in the desktop's command
+  registry, and its dispatch: the core's `desktop.shortcuts`), `terminals.ts`
   (the terminal actions), `termtabs.ts` (the Terminal windows and their
   tabs), `wterms.ts` (terminals 1-9), `bottom.ts` (keeps a terminal, or
   System's Kernel log, at its bottom when it gets shorter, and tells the
-  log whether to follow new lines), `autohide.ts` (the console minimizing
-  itself after boot), `sysapps.ts` (the Settings and System windows),
+  log whether to follow new lines), `sysapps.ts` (the Settings and System windows),
   `launcher.ts` (how an app runs), `docs.ts` (the Docs window: the docs
   site in a credentialless iframe, in the page's theme), `installer.ts` (an app's install, out
   of sight), `showcase.ts`.
@@ -85,7 +97,8 @@ their top):
   applets share), `Charts.tsx`, `Launcher.tsx`, `Installer.tsx`,
   `TerminalTabs.tsx` and `Tabs.tsx`, `KeysHud.tsx`, `KeyHint.tsx`,
   `Keys.tsx` (the key bar), `Menu.tsx`, `Apps.tsx` and `AppShell.tsx` (the
-  system apps' portals and frame), `Settings.tsx`, `Options.tsx`,
+  system apps' portals and frame), `SplitView.tsx` (a sidebar that
+  collapses to a drawer in narrow windows), `Settings.tsx`, `Options.tsx`,
   `DesktopSettings.tsx`, `SystemInfo.tsx`, `Overview.tsx`, `About.tsx`,
   `Display.tsx` and `Pad.tsx` (the display's content: rotation, mouse and
   touch input, touch controls), `Preview.tsx` (the Browser's content), `Docs.tsx` (the Docs window's),
@@ -118,7 +131,7 @@ it with a read-only distro image (`alpine.erofs`, `debian.erofs`) that it
 attaches by URL and reads lazily with Range requests (the SDK's
 `createKernel({ distro })`, js.md, Disks). `pageSource()` in
 `web/scripts/kernel.ts` (described at its top) picks both when the dev
-server starts or a page build begins (the `unkernel:kernel` plugin's
+server starts or a page build begins (the `unkernel:build-info` plugin's
 `config` hook in `vite.config.ts`, before anything is served or built), and
 logs which and why (a build between two lines of `=`). Building or
 deploying the page needs no kernel toolchain.
@@ -214,7 +227,7 @@ deploying the page needs no kernel toolchain.
     cached. Checked 2026-11-19 in the build output only, not on a
     deployment.
   - The dev server answers `/distros/<name>.erofs` itself (the
-    `unkernel:kernel` plugin's middleware; Nitro's dev handler answers
+    `unkernel:kernel` plugin's middleware, `scripts/kernel-plugin.ts`; Nitro's dev handler answers
     public files br-compressed, in full and without Range support) from
     the files the list names, wherever they are. A local image is rebuilt
     in place, so these plain names are `cache-control: no-cache` with an
@@ -266,12 +279,12 @@ deploying the page needs no kernel toolchain.
   local kernel `vendor/build/gl-wasm/` (`gl/wasm/build.sh`), else the
   release's on the mirror (`page.json`'s `gl`; none there, and the page
   builds without GL). The build log's `GL renderer:` line says which. `virtual:unkernel-kernel`'s
-  `glUrl` (null without one; `src/sdk.ts` passes it to `webPlatform()`):
+  `glUrl` (null without one; `src/sdk.ts` passes it to `webKernel()`):
   a release's is the mirror's `virgl.mjs`; a local one's, in a build,
   both files emitted under fixed names into
   `/assets/virgl-<16 hex digits of their sha256>/` (virgl.mjs loads
   `./virgl.wasm` next to itself, so neither may be renamed alone); the dev
-  server answers `/_gl/virgl.mjs` and `/_gl/virgl.wasm` itself (`serveGl()`,
+  server answers `/_gl/virgl.mjs` and `/_gl/virgl.wasm` itself (`serveGl()` in `scripts/kernel-plugin.ts`,
   `no-cache` with an ETag, untransformed: Vite would rewrite the module).
   Either is fetched only by a load with GL on, on the guest's first GL use
   (the SDK imports the module then; Guest GL, below).
@@ -296,7 +309,7 @@ deploying the page needs no kernel toolchain.
   localStorage refuses, Reboot puts them in the URL instead). Every saved
   setting except `?shared` has a control in Settings (`Options.tsx`'s
   groups, shown in Settings' sections; the store's `options`,
-  `nextSettings()`); `?simulate`, `?showcase`, `?routes` and `?autohide`
+  `nextSettings()`); `?simulate`, `?showcase` and `?routes`
   are URL only, and so are the this-load-only `?gpu`, `?shm`, `?wlgpu`,
   `?glload` and `?glwait`. A new setting needs a control too. The desktop
   test checks the mapping. The fields are controlled, and also read by
@@ -349,8 +362,12 @@ deploying the page needs no kernel toolchain.
   refuses the allocation the runtime retries with
   `DEFAULT_MEMORY_FALLBACK_MIB` (1024 down to 64, `js/web/memory.ts`).
   Alpine boots in 48 MiB.
-- Keyboard shortcuts (`keys.ts`, described at its top; its `COMMANDS`
-  table is what Settings' Keyboard section and the shortcuts HUD list):
+- Keyboard shortcuts (`keys.ts`, described at its top: the page's
+  commands in the desktop's registry, `core/commands.ts`, dispatched
+  by its `desktop.shortcuts`; the core has no keys of its own, so `wm.ts`
+  gives the desktop the prefix, its rules and the window commands' arrows;
+  `COMMANDS`, the page's and the desktop's window commands, is what
+  Settings' Keyboard section and the shortcuts HUD list):
   Ctrl-A is a prefix as in GNU screen, ⌘J on Apple devices (where Ctrl-A
   always reaches the guest and ⌘A is select all; "Ctrl-A" in these docs
   stands for either); Ctrl-A
@@ -360,7 +377,7 @@ deploying the page needs no kernel toolchain.
   and browsers leave unused), and the arrows snap the focused window, so
   new shortcuts use letters. A new tab is n or c (as in tmux), a new
   Terminal window N, x closes the current terminal; the launcher is o,
-  also ⌘K on Apple devices (a `meta` code in COMMANDS; Ctrl-K is
+  also ⌘K on Apple devices (a command's `meta` code; Ctrl-K is
   readline's kill-line, so not that elsewhere) and Ctrl-Shift-O; p the
   Browser, d the Display, w the Wayland windows, z Suspend, r Reboot, y
   Copy diagnostics, and s, g, i, l, e, ?, `,` and a open the system apps
@@ -428,7 +445,9 @@ deploying the page needs no kernel toolchain.
   migration, an import, the removal) run in `data-worker.ts`. `KW.kernel` and
   `globalThis.kernel` stay unset, so the browser tests (whose
   `page.type()` uses `kernel.sendInput()`) run inline only: lib.mjs
-  `goto()` adds `?worker=0&cpus=1` unless the URL has them. A default
+  `goto()` adds `?worker=0&cpus=1` unless the URL has them (and
+  `?desktop=unkernel`: the tests are written against the page's own
+  desktop theme). A default
   worker (no `?worker=`) that does not start (a `support` BootError, or
   no report within 20 s) reloads once on the page's thread
   (`bootUpOnce(..., inline)`, sessionStorage `kw-inline-once`); every
@@ -749,7 +768,8 @@ deploying the page needs no kernel toolchain.
 
 ## The desktop
 
-- Window manager (`wm.ts`, described at its top; React only draws it:
+- Window manager (`core/wm.ts`, described at its top, and the page's
+  additions at the top of `wm.ts`; React only draws it:
   Workspace.tsx, Window.tsx, Dock.tsx). The modules that own windows open
   and drive them through `wm` (termtabs.ts, display.ts, preview.ts,
   sysapps.ts, installer.ts, wayland/), never through React, each with a
@@ -776,7 +796,7 @@ deploying the page needs no kernel toolchain.
   Dock hides itself and the workspace goes on to the page's bottom; the
   pointer at the bottom edge (`#dock-edge`, `useReveal` in Dock.tsx) brings
   it back over the windows.
-- Snapping (`wmsnap.ts`): a window dragged by its title bar to the
+- Snapping (`core/snap.ts`): a window dragged by its title bar to the
   workspace's sides or corners tiles to a half or a quarter (to the top
   edge: maximized), with a preview under it (SnapPreview.tsx); Ctrl-A and
   an arrow does the same from the keyboard. A window's own geometry is
@@ -791,8 +811,10 @@ deploying the page needs no kernel toolchain.
   hidden tab and for the first render's windows.
 - Terminal windows (`termtabs.ts`, `terminals.ts`): a Terminal window (id
   `terminal-K`, Dock tile `#dock-terminal-K`) holds an ordered set of
-  tabs, one per terminal (`#term-tab-N` in its title bar,
-  TerminalTabs.tsx), and a terminal is a tab of exactly one window. The
+  tabs, one per terminal (`#term-tab-N`, TerminalTabs.tsx: in its title
+  bar, or under it as the desktop theme's terminal has them, Konsole's
+  toolbar and tab bar, Ptyxis's header bar and AdwTabBar), and a terminal
+  is a tab of exactly one window. The
   console's window (`terminal-1`) is opened by Workspace.tsx when it
   loads, with `#term` in it, and never goes: its tab cannot be closed or
   moved, and it has no close button or Close Window entry (only minimize). Any
@@ -807,7 +829,8 @@ deploying the page needs no kernel toolchain.
   one, `#dock-terminal-1` for Terminal, else `#dock-app-<id>`), then a
   tile per other open window (`#dock-terminal-K`, `#dock-display`,
   `#dock-preview`, ...), and while wland's relay is connected
-  `#dock-wayland` (Ctrl-A w). Pins (`pins.ts`): localStorage `kw.pins`, an
+  `#dock-wayland` (Ctrl-A w). Pins (`pins.ts`, the core's on the page's
+  `desktop`, configured in `wm.ts`): localStorage `kw.pins`, an
   ordered list of app ids and `group:<id>` (by default Terminal, Settings
   and Docs; a default added later, Docs, goes into a stored list once,
   `kw.pins-added`), changed from the
@@ -1003,7 +1026,11 @@ deploying the page needs no kernel toolchain.
   included (every few samples also `df`, and once per new listening socket
   an `ls -ln` of `/proc/<pid>/exe` and `fd/` for its owner, as the
   default user),
-  with the SDK's host counters, guest GL's (`vm.gl`) and guest Vulkan's
+  with the SDK's host counters, the WASI programs' busy time (`KW.wasi`,
+  `stats.busyMs`: the guest's `/proc/stat` sees kwwasi asleep while its
+  program computes on the host, so the CPU share adds that time as that
+  many CPUs' worth, at most 100 %, and the CPU tooltips and facts show
+  it), guest GL's (`vm.gl`) and guest Vulkan's
   (`vm.vk`: status and stats, read only, never `load()`; without `vm.vk`,
   the option off or no WebGPU, no Vulkan row or panel, as for GL; before
   the guest's first VkInstance its state, "not loaded"). Vulkan's rates
@@ -1020,24 +1047,13 @@ deploying the page needs no kernel toolchain.
   colour; a click runs it through `keys.ts` `runKey()`), a list on compact
   screens; it takes no focus and no keys. While the prefix is armed the
   Dock, the top bar and the tabs show each control's key (KeyHint.tsx).
-- Console auto-hide (`autohide.ts`, described at its top): once per load,
-  3 s after the console went quiet following user space's first output,
-  the console's window minimizes itself into its Dock tile, so the desktop
-  is what the page rests on. Only when that window is as it opened
-  (focused, not maximized, snapped or minimized, the console its only tab,
-  no other window shown), outside compact mode, with the system running
-  and nothing up (launcher, question, prefix, display program, an error
-  about the machine); any input on the page before then cancels it, and a
-  notice on the console, the machine stopping, safe mode or the base shell
-  bring it back. Not on a resumed session. Off with `?autohide=0`,
-  Settings > Desktop's "Hide the console after boot" (localStorage
-  `kw.hideConsole`, default on), in a browser driven by automation
-  (`navigator.webdriver`: the browser tests drive the console),
-  `?showcase`, `?verbose=1`, safe mode and `?distro=none`; `?autohide=1`
-  turns it on despite the toggle and automation.
 - Settings and System (`sysapps.ts`): one window each, their content
   (Settings.tsx, SystemInfo.tsx, in AppShell.tsx's frame: a sidebar of
-  sections, or segments on narrow windows, as ARIA tabs) rendered once for
+  sections as ARIA tabs; under 600 px of window width, SplitView.tsx's
+  header with a menu button, `#settings-menu` or `#system-menu`, and the
+  section's name, the sections in a drawer over the window that Esc, the
+  scrim, a swipe or a choice closes; the themes style its `split-*`
+  classes, listed at its top) rendered once for
   the page's life through a portal, into the window's body while it is
   open and the hidden `#apps-parked` while not, so their ids (`#opt-*`,
   `#data-status`, `#copy-area`, `#reboot`...) are always in the document.
@@ -1225,7 +1241,7 @@ external buffer), else as wl_shm windows (frames read back).
   `/_vk/kwvk-naga.wasm` (`serveGl()`), a build emits
   `/assets/kwvk-naga-<16 hex digits of its sha256>.wasm`;
   `virtual:unkernel-kernel`'s `vkShaderUrl`, which `src/sdk.ts` passes to
-  `webPlatform()` with the renderer's modules. The build log's `Vulkan
+  `webKernel()`. The build log's `Vulkan
   translator:` line says which.
 - `showVk()` (boot.ts): "on, not loaded yet" (`vm.vk.status` idle),
   "loading", then the WebGPU adapter (`status.adapter`), the load time and
@@ -1618,6 +1634,16 @@ answered at the kernel's next yield.
   maximize and fullscreen fill), with the keyboard sink, drag icons and
   the cursor image in it; `data-shown` while a Wayland window has the
   focus.
+- Keyboard layout (`wayland/keymap.ts`, described at its top): wland
+  sends the apps physical keys and an xkb keymap; Settings > Keyboard's
+  "Layout of Wayland apps" (`#kb-layout`, a page preference `kw.keymap`,
+  applied at once through `engine.setKeymap`) is Auto (the default: the
+  browser's layout where `navigator.keyboard.getLayoutMap()` tells,
+  Chromium, else US) or one of wland's built-in layouts (`wland/keymaps`,
+  wland 0.1.0-261208-e72f4c9 or later). US sends no keymap (the core's
+  own). `wland/keymaps` (about 19 KB gzipped) is fetched with wland or
+  when the section is first shown. `KW.wayland.layout()` and
+  `setLayout()`; `page-check.mjs --layout`.
 - Minimized and hidden: minimized follows both ways (the Dock, the title
   bar, Alt+F9, the app). wland leaves the window elements displayed
   (`manageDisplay: false`), so a minimized window flies into the Dock with
@@ -1754,7 +1780,7 @@ answered at the kernel's next yield.
   build, its entry `wlandr`). The relay at boot needs `--link-on-demand`
   (and `--version`, `--no-fence-wait`), and Firefox's input the core that
   sends seat events to every pointer and keyboard of a client: both in
-  wland 0.1.0-261122-632f589. Both pins are 0.1.0-261124-3c987e5. With an older relay the boot
+  wland 0.1.0-261122-632f589. Both pins are 0.1.0-261208-e72f4c9. With an older relay the boot
   starts none and shells get no session (plain apps fail as outside the
   page; `wland CMD` works as before). A new release: `WLANDR_VERSION` and
   `WLANDR_SHA256` in pins.sh and the npm version in `web/package.json`
@@ -2734,9 +2760,10 @@ server). They use the newest Playwright Chromium in `~/.cache/ms-playwright`
 unless `--chrome PATH` or `CHROME=` is given. There is no WebKit test
 script.
 
-`open.test.ts` and `autosuspend.test.ts` are no browser tests: plain unit
-tests of `src/open.ts` and `src/autosuspend.ts` (`node --test
-web/test/open.test.ts web/test/autosuspend.test.ts`).
+`open.test.ts`, `autosuspend.test.ts` and `stats.test.ts` are no browser
+tests: plain unit tests of `src/open.ts`, `src/autosuspend.ts` and the
+sampler's parsing in `src/stats.ts` (`node --test web/test/open.test.ts
+web/test/autosuspend.test.ts web/test/stats.test.ts`).
 
 ## Engines
 

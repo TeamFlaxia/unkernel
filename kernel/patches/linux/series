@@ -2,6 +2,7 @@ kernel-Allow-arch-specific-panic-handling.patch
 NOMERGE-kbuild-Provide-Wasm-support-in-mk_elfconfig.patch
 wasm-allow-building-with-stock-LLVM-no-WasmAsmParser.patch
 mm-add-VMALLOC_FLAT-a-vmalloc-that-returns-direct-ma.patch
+fuse-limit-readdir-replies-to-one-page-with-flat-vma.patch
 mm-allow-percpu-km-on-SMP-with-a-flat-vmalloc.patch
 bpf-leave-arena-maps-out-with-a-flat-vmalloc.patch
 mm-skip-folio_ref_add-of-zero-when-mapping-an-order-.patch
@@ -9,8 +10,10 @@ mm-add-drop_caches-for-callers-in-the-kernel.patch
 bpf-add-BPF_CGDEV_ONLY-a-bpf-2-for-cgroup-device-fil.patch
 9p-add-metatimeout-a-time-limit-for-cached-dentries-.patch
 kthread-add-park-points-for-architectures-that-canno.patch
+signal-let-a-task-in-the-cgroup-freezer-s-trap-leave.patch
 random-let-arch-wasm-reseed-when-it-resumes-a-snapsh.patch
 sched-let-an-arch-hold-tasks-on-their-CPU-except-whe.patch
+cgroup-cpuset-give-a-fork-child-its-parent-s-affinit.patch
 kthread-workqueue-restart-points-for-ARCH_TASKS_STAY.patch
 smp-let-an-arch-wait-for-a-csd-and-wake-its-waiter.patch
 sched-let-an-arch-poll-its-pending-interrupts-in-con.patch
