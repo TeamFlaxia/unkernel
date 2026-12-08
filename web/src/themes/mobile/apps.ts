@@ -11,8 +11,7 @@
 // says why in a toast. The menus' items (Open, Keep in Dock or Remove from
 // Dock: pins.ts) are the page's.
 import { useMemo } from "react";
-import { groups } from "../../apps/index.ts";
-import { useInstalledGroups } from "../../installed.ts";
+import { GROUPS } from "../../apps/index.ts";
 import { isPageApp, type App, type AppIcon, type Group } from "../../apps/types.ts";
 import type { MenuEntry } from "../../components/Menu.tsx";
 import { useInstalls, type Install } from "../../installer.ts";
@@ -51,6 +50,7 @@ export interface HomeFolder {
 }
 
 const GRAY: [string, string] = ["#636366", "#3a3a3c"];
+const GROUP_TITLE = new Map(GROUPS.map((g) => [g.id, g.title]));
 
 /** The apps and folders, live (the system's state, the terminals, the windows, the installs). */
 export function useHomeApps(): { apps: HomeApp[]; folders: HomeFolder[]; all: HomeApp[] } {
@@ -58,9 +58,7 @@ export function useHomeApps(): { apps: HomeApp[]; folders: HomeFolder[]; all: Ho
 	const terms = useTermTabs((s) => s.terms);
 	const windows = useWm((s) => s.windows);
 	const installs = useInstalls();
-	const installed = useInstalledGroups();
 	return useMemo(() => {
-		const gs = groups(), titles = new Map(gs.map((g) => [g.id, g.title]));
 		const tileOf = (a: App): HomeApp => {
 			const page = isPageApp(a);
 			const why = !page && stopped ? "the system is not running" : unavailable(a);
@@ -72,11 +70,11 @@ export function useHomeApps(): { apps: HomeApp[]; folders: HomeFolder[]; all: Ho
 			}
 			return {
 				app: a, id: a.id, title: a.title, desc: a.desc, icon: a.icon ?? a.title[0]!.toUpperCase(), colors: a.colors ?? GRAY,
-				why, running, group: titles.get(a.group) ?? "", install: installs[a.id],
+				why, running, group: GROUP_TITLE.get(a.group) ?? "", install: installs[a.id],
 			};
 		};
 		const apps: HomeApp[] = [], folders: HomeFolder[] = [], all: HomeApp[] = [];
-		for (const g of gs) {
+		for (const g of GROUPS) {
 			const tiles = g.apps.filter((a) => !a.hidden).map(tileOf);
 			if (!tiles.length) continue;
 			all.push(...tiles);
@@ -87,7 +85,7 @@ export function useHomeApps(): { apps: HomeApp[]; folders: HomeFolder[]; all: Ho
 			});
 		}
 		return { apps, folders, all };
-	}, [stopped, terms, windows, installs, installed]);
+	}, [stopped, terms, windows, installs]);
 }
 
 /** Apps whose title, id, description or group has `q` in it (lower case). */

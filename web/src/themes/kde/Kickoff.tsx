@@ -28,8 +28,7 @@
 // Shift-Tab move through the controls. A press outside closes it (not while
 // pinned), as does the panel's button.
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from "react";
-import { groups } from "../../apps/index.ts";
-import { useInstalledGroups } from "../../installed.ts";
+import { GROUPS } from "../../apps/index.ts";
 import { isPageApp, type App, type Group } from "../../apps/types.ts";
 import { openAbout } from "../../components/About.tsx";
 import { MetaIcon } from "../../components/icons.tsx";
@@ -94,7 +93,6 @@ function Popup() {
 	const content = useRef<HTMLDivElement>(null);
 	const place = usePlace();
 	const q = query.trim().toLowerCase();
-	useInstalledGroups(); // the guest's list arrives after boot
 
 	const appEntry = (a: App): Entry => {
 		const why = !isPageApp(a) && stopped ? "the system is not running" : unavailable(a);
@@ -104,12 +102,12 @@ function Popup() {
 			run: () => { if (why) { KW.ui?.toast(`${a.title}: ${why}`); return; } close(); void launch(a); },
 		};
 	};
-	const gs = groups().filter((g) => g.apps.some((a) => !a.hidden));
-	const all = gs.flatMap((g) => g.apps.filter((a) => !a.hidden));
+	const groups = useMemo(() => GROUPS.filter((g) => g.apps.some((a) => !a.hidden)), []);
+	const all = useMemo(() => groups.flatMap((g) => g.apps.filter((a) => !a.hidden)), [groups]);
 
 	const entries: Entry[] = useMemo(() => {
 		if (q) {
-			const title = new Map(gs.map((g) => [g.id, g.title]));
+			const title = new Map(GROUPS.map((g) => [g.id, g.title]));
 			return all.filter((a) => `${a.title} ${a.id} ${a.desc} ${title.get(a.group) ?? ""}`.toLowerCase().includes(q)).map(appEntry);
 		}
 		if (page === "places") {
@@ -132,10 +130,10 @@ function Popup() {
 				run: () => { setCat(p.group.id); setSel(-1); },
 			});
 		}
-		const list = cat === "all" ? [...all].sort((a, b) => a.title.localeCompare(b.title)) : (gs.find((g) => g.id === cat)?.apps.filter((a) => !a.hidden) ?? []);
+		const list = cat === "all" ? [...all].sort((a, b) => a.title.localeCompare(b.title)) : (groups.find((g) => g.id === cat)?.apps.filter((a) => !a.hidden) ?? []);
 		return list.map(appEntry);
 		// appEntry reads stopped (in the deps).
-	}, [q, page, cat, pins, all, stopped]);
+	}, [q, page, cat, pins, all, groups, stopped]);
 	const grid = !q && page === "apps" && cat === "fav";
 
 	// A new list: the first entry selected while searching, none otherwise (the mouse picks).
@@ -223,7 +221,7 @@ function Popup() {
 								<SideItem on={cat === "fav"} icon="bookmarks" label="Favorites" onClick={() => setCat("fav")} />
 								<SideItem on={cat === "all"} icon="allApps" label="All Applications" onClick={() => setCat("all")} />
 								<div role="separator" className="kde-ko-sep" />
-								{gs.map((g) => <SideItem key={g.id} on={cat === g.id} icon={GROUP_ICON[g.id] ?? "other"} label={g.title} onClick={() => setCat(g.id)} />)}
+								{groups.map((g) => <SideItem key={g.id} on={cat === g.id} icon={GROUP_ICON[g.id] ?? "other"} label={g.title} onClick={() => setCat(g.id)} />)}
 							</>
 						) : <SideItem on icon="computer" label="Computer" onClick={() => {}} />}
 					</nav>

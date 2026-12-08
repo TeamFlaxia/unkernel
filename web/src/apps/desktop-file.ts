@@ -133,7 +133,7 @@ export function splitExec(exec: string): string[] {
 	const argv: string[] = [];
 	let cur = "", quote: string | null = null, has = false;
 	for (let i = 0; i < exec.length; i++) {
-		const c = exec[i]!;
+		const c = exec[i];
 		if (quote) {
 			if (c === quote) quote = null;
 			else if (c === "\\" && quote === '"' && i + 1 < exec.length) cur += exec[++i];
