@@ -10,6 +10,12 @@
 # auto-merge is enabled, and main's ruleset requires the ci.yml checks (no
 # review requirement), with merge commits allowed (squash and rebase must
 # not be used for these PRs).
+#
+# The GitHub Actions token cannot push commits that change workflow files
+# (GitHub requires the Workflows permission for that), and an upstream merge
+# usually does. Set a SYNC_TOKEN secret (a token with contents, pull
+# requests, issues and workflows write) to push the sync branch; without it
+# the run opens an issue instead.
 name: Upstream sync
 
 on:
@@ -41,11 +47,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
 
       - name: Merge upstream/main
         id: merge
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -95,11 +102,34 @@ jobs:
       - name: Push and open the pull request
         if: steps.merge.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
         run: |
           set -euo pipefail
           git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" || true
-          git push --force-with-lease origin "HEAD:refs/heads/$BRANCH"
+          if ! git push --force-with-lease origin "HEAD:refs/heads/$BRANCH"; then
+            {
+              echo "The daily upstream sync merged \`upstream/main\` but could not push \`$BRANCH\`."
+              echo
+              echo "The GitHub Actions token cannot update workflow files (GitHub requires the Workflows permission), and an upstream merge usually changes \`.github/workflows/\`. Merge locally instead:"
+              echo
+              echo '```sh'
+              echo "git fetch origin && git switch main"
+              echo "git fetch upstream && git merge upstream/main"
+              echo "# resolve any conflicts, then (as an admin, bypassing the ruleset):"
+              echo "git push origin main"
+              echo '```'
+              echo
+              echo "Or add a \`SYNC_TOKEN\` secret (contents, pull requests, issues and workflows write) and re-run this workflow."
+            } > /tmp/push-issue.md
+            number=$(gh issue list --state open --limit 100 --json number,title \
+              --jq '[.[] | select(.title == "[upstream-sync] push failed") | .number][0] // empty')
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body-file /tmp/push-issue.md
+            else
+              gh issue create --title "[upstream-sync] push failed" --body-file /tmp/push-issue.md
+            fi
+            exit 0
+          fi
           number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -z "$number" ]; then
             count=$(git rev-list --count HEAD^1..HEAD^2)

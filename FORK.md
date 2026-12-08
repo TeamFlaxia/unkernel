@@ -20,6 +20,10 @@ This is TeamFlaxia's fork of [pithings/unkernel](https://github.com/pithings/unk
 - Repo settings this needs: Actions may create pull requests, auto-merge is
   enabled, and `main`'s ruleset requires the `ci.yml` checks without a
   review requirement.
+- The Actions token cannot push workflow changes, which an upstream merge
+  contains: set a `SYNC_TOKEN` secret (contents, pull requests, issues and
+  workflows write) or the run opens a `[upstream-sync] push failed` issue
+  for a local merge.
 - Manual fallback (conflicts, or a hotfix):
 
 ```sh
