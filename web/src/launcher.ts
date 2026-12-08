@@ -587,7 +587,6 @@ export async function launch(d: AppDef): Promise<void> {
 	const why = unavailable(d);
 	if (why) { ui.toast(`${d.title}: ${why}`); return; }
 	if (isPageApp(d)) { d.open(); return; }
-	if (d.desktop) { await launchDesktop(d); return; }
 	const vm = KW.vm as KernelHandle | undefined;
 	if (!KW.windows || !vm) { ui.toast("The system is not running yet"); return; }
 	const open = appTerminal(d);
@@ -629,27 +628,6 @@ export async function launch(d: AppDef): Promise<void> {
 		await start(vm, d, dir);
 	} catch (e) {
 		ui.toast(`${d.title}: ${(e as Error)?.message ?? e}`);
-	}
-}
-
-/** Run an installed app from its desktop entry: its Exec in a terminal (a Wayland app's log). */
-async function launchDesktop(d: TerminalApp): Promise<void> {
-	const ui = KW.ui!;
-	const vm = KW.vm as KernelHandle | undefined;
-	if (!KW.windows || !vm) { ui.toast("The system is not running yet"); return; }
-	const open = appTerminal(d);
-	if (open) return selectTerminal(open.n);
-	if (starting.has(d.id)) return;
-	if (isHeld(ui$().get())) { ui.toast(`${d.title}: the system is paused; it opens once the system goes on`); return; }
-	const e = d.desktop!;
-	starting.add(d.id);
-	try {
-		await KW.windows.open({
-			name: d.id, file: "/bin/sh", args: ["-lc", e.exec],
-			window: d.terminal === "window" ? "new" : undefined,
-		});
-	} finally {
-		starting.delete(d.id);
 	}
 }
 

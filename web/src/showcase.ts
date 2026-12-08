@@ -26,7 +26,7 @@
 // step that fails.
 import LOGO_URL from "../../assets/logo.svg";
 import { REPO } from "./config.ts";
-import { appById, apps } from "./apps/index.ts";
+import { APPS } from "./apps/index.ts";
 import { isPageApp } from "./apps/types.ts";
 import { evdev } from "./display.ts";
 import { KW } from "./kw.ts";
@@ -262,7 +262,7 @@ let warmOnly = false;
 
 /** Launch a demo (keeping the URL as it is), wait for it, play it, hold it, close it. */
 async function demo(s: DemoStep, chapter: string): Promise<void> {
-	const d = appById(s.demo);
+	const d = APPS.find((x) => x.id === s.demo && !isPageApp(x));
 	if (!d) return log(`no demo ${s.demo}, skipped`);
 	const why = unavailable(d);
 	if (why) return log(`${s.demo}: ${why}, skipped`);
@@ -333,7 +333,7 @@ const STEPS: Step[] = [
 	{
 		id: "launcher", run: async () => {
 			if (warmOnly) return;
-			await caption(`${apps().filter((d) => !d.hidden && !isPageApp(d)).length} apps, <b>ready to run</b>`);
+			await caption(`${APPS.filter((d) => !d.hidden && !isPageApp(d)).length} apps, <b>ready to run</b>`);
 			setLauncher(true);
 			try { await wait(1600); } finally { setLauncher(false); await hideCaption(); }
 		},

@@ -58,10 +58,9 @@ import {
 	useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
 	type ReactNode, type RefObject,
 } from "react";
-import { groups } from "../apps/index.ts";
+import { GROUPS } from "../apps/index.ts";
 import { isPageApp, type App, type AppIcon } from "../apps/types.ts";
 import { reducedMotion, useLongPress } from "../hooks.ts";
-import { ensureInstalledApps, useInstalledGroups } from "../installed.ts";
 import { useInstalls, type Install } from "../installer.ts";
 import { KW } from "../kw.ts";
 import { appPackages, launch, setLauncher, unavailable } from "../launcher.ts";
@@ -107,6 +106,7 @@ interface Folder {
 type Entry = { tile: Tile; folder?: undefined } | { folder: Folder; tile?: undefined };
 
 const GRAY: [string, string] = ["#52525b", "#18181b"];
+const GROUP_TITLE = new Map(GROUPS.map((g) => [g.id, g.title]));
 const matches = (t: Tile, q: string) => `${t.title} ${t.id} ${t.desc} ${t.group}`.toLowerCase().includes(q);
 const gradient = (c: [string, string]): CSSProperties => ({ backgroundImage: `linear-gradient(135deg, ${c[0]}, ${c[1]})` });
 const optId = (e: Entry) => (e.folder ? `launcher-folder-${e.folder.id}` : `launcher-app-${e.tile.id}`);
@@ -302,16 +302,12 @@ function Pad() {
 	const folderList = useRef<HTMLDivElement>(null);
 	const q = query.trim().toLowerCase();
 	usePins(); // a menu's Keep in Dock or Remove from Dock follows the pins
-	const installed = useInstalledGroups();
-	// A package installed in a terminal shows up the next time the launcher opens.
-	useEffect(() => { ensureInstalledApps(true); }, []);
 	/** The open menu: its app's tile or its folder (by id), the cell's index, and the point it opened at. */
 	const [ctx, setCtx] = useState<{ id: string; folder: boolean; idx: number; at: DOMRect } | null>(null);
 	/** A press outside the menu closed it: the launcher's own handlers leave that press alone. */
 	const ignoreDown = useRef(false);
 
 	const { top, folders, all } = useMemo(() => {
-		const gs = groups();
 		const tileOf = (a: App): Tile => {
 			const page = isPageApp(a);
 			const why = !page && stopped ? "the system is not running" : unavailable(a);
@@ -325,16 +321,14 @@ function Pad() {
 			const install = installs[a.id];
 			const tip = install ? `${a.title}: ${install.state === "failed" ? "the install failed" : "installing"}, shows it`
 				: why ? `${a.title}: ${why}` : running ? `${a.title}: ${running}, shows it`
-				: page ? `${a.title}: ${a.desc}`
-				: a.desktop ? `${a.title}: ${a.desktop.exec}${a.desc ? `\n${a.desc}` : ""}`
-				: `${a.desc}${pkgs.length ? `\nInstalls: ${pkgs.join(" ")}` : ""}\nRuns: ${a.commands.join("; ")}`;
+				: page ? `${a.title}: ${a.desc}` : `${a.desc}${pkgs.length ? `\nInstalls: ${pkgs.join(" ")}` : ""}\nRuns: ${a.commands.join("; ")}`;
 			return {
 				app: a, id: a.id, title: a.title, desc: a.desc, icon: a.icon ?? a.title[0]!.toUpperCase(), colors: a.colors ?? GRAY,
-				why, running, tip, group: gs.find((g) => g.id === a.group)?.title ?? "", install,
+				why, running, tip, group: GROUP_TITLE.get(a.group) ?? "", install,
 			};
 		};
 		const pinned: Entry[] = [], folders: Folder[] = [], all: Tile[] = [];
-		for (const g of gs) {
+		for (const g of GROUPS) {
 			const tiles = g.apps.filter((a) => !a.hidden).map(tileOf);
 			if (!tiles.length) continue;
 			all.push(...tiles);
@@ -345,7 +339,7 @@ function Pad() {
 			});
 		}
 		return { top: [...pinned, ...folders.map((f): Entry => ({ folder: f }))], folders, all };
-	}, [stopped, terms, windows, installs, installed]);
+	}, [stopped, terms, windows, installs]);
 
 	const results = q ? all.filter((t) => matches(t, q)).map((tile): Entry => ({ tile })) : null;
 	const opened = folders.find((f) => f.id === folder);
@@ -405,7 +399,7 @@ function Pad() {
 	/** A folder's menu: Open (the folder), then Keep in Dock or Remove from Dock (its group). */
 	const folderItems = (f: Folder, idx: number): MenuEntry[] => {
 		const items: MenuEntry[] = [{ label: "Open", run: () => openFolder(f.id, idx) }];
-		const group = groups().find((g) => g.id === f.id);
+		const group = GROUPS.find((g) => g.id === f.id);
 		if (canPinGroup(group)) items.push(null, dockItem({ group }));
 		return items;
 	};
