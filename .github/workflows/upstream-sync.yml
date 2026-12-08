@@ -169,18 +169,18 @@ jobs:
           # workflow_dispatch (an event GITHUB_TOKEN may trigger) and merge
           # once it passes. The merge's push event is not delivered either,
           # so dispatch the release too.
-          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
           run=""
           for _ in $(seq 1 30); do
-            run=$(gh run list --workflow ci.yml --branch "$BRANCH" --limit 5 \
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BRANCH" --limit 5 \
               --json databaseId,conclusion \
               --jq '[.[] | select(.conclusion != "action_required")][0].databaseId // empty')
             [ -n "$run" ] && break
             sleep 10
           done
-          if [ -z "$run" ] || ! gh run watch "$run" --exit-status; then
+          if [ -z "$run" ] || ! gh run watch "$run" -R "$GITHUB_REPOSITORY" --exit-status; then
             echo "::warning::CI did not pass; leaving pull request #$number open"
             exit 0
           fi
-          gh pr merge "$number" --merge
-          gh workflow run release.yml --ref main
+          gh pr merge "$number" -R "$GITHUB_REPOSITORY" --merge
+          gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref main
