@@ -338,6 +338,8 @@ const scenarios = {
 		await page.tap("#tb-cc-system");
 		await page.waitFor(SYSTEM_OPEN, "System's window open");
 		await page.shot("mobile-system.png");
+		// A narrow window has its sections in a drawer (SplitView.tsx): open it first.
+		if (await page.evaluate("!!document.querySelector('#system .split-view[data-collapsed]')")) await page.tap("#system-menu");
 		await page.tap('#system [data-tab="log"]');
 		await page.shot("mobile-system-log.png");
 		// Copy diagnostics without the Clipboard API (insecure origin): textarea fallback.

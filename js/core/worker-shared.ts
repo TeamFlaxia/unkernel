@@ -71,13 +71,14 @@
 //
 // Frames (one SharedArrayBuffer per display size, made by the worker, sent
 // as "frame-buffer" before the "display" message of that mode): three slots
-// of packed XRGB8888 rows, a triple buffer. The worker writes its back slot
-// and swaps it with the middle one (STATE: middle index | FRESH); the owner
-// swaps a fresh middle slot with its front one and converts the front slot,
-// which the worker never touches, so no frame is torn by the copy and nobody
-// waits. A frame is copied only when asked for (FRAME_WANT, FRAME_NOW) and
-// only if the kernel ran since the last one (or the mode changed): at the
-// next clock read when the kernel runs; at once on a "kick" if it is idle.
+// of packed rows (in the format each slot's header names), a triple buffer.
+// The worker writes its back slot and swaps it with the middle one (STATE:
+// middle index | FRESH); the owner swaps a fresh middle slot with its front
+// one and converts the front slot, which the worker never touches, so no
+// frame is torn by the copy and nobody waits. A frame is copied only when
+// asked for (FRAME_WANT, FRAME_NOW) and only if the kernel ran since the
+// last one (or the mode changed): at the next clock read when the kernel
+// runs; at once on a "kick" if it is idle.
 
 import { xrgbToRgba, type DisplayFrame, type DisplayMode } from "./display.ts";
 import type { InputHost } from "./input.ts";
@@ -103,7 +104,7 @@ const CTL_SIZE = VS_AT + VS_CAP;
 /** How soon the owner retries input that did not fit in a ring. */
 const RETRY_MS = 2;
 
-/** Frame buffer header: STATE, then w, h, seq, spare per slot; the pixels start at FRAME_DATA. */
+/** Frame buffer header: STATE, then w, h, seq, format per slot; the pixels start at FRAME_DATA. */
 const F_STATE = 0, F_SLOT = 4, FRESH = 4;
 const FRAME_DATA = 64;
 
@@ -378,7 +379,7 @@ export class SharedFrames {
 		const width = h[s]!, height = h[s + 1]!;
 		if (!width || !height) return null;
 		const src = new Uint8Array(this.#buf!, FRAME_DATA + this.#front * this.#cap, width * height * 4);
-		return { width, height, data: xrgbToRgba(src, width, height, out) };
+		return { width, height, data: xrgbToRgba(src, width, height, out, h[s + 3]!) };
 	}
 }
 
@@ -615,6 +616,7 @@ export class SharedServer {
 		const s = F_SLOT + this.#back * 4;
 		h[s] = mode.width;
 		h[s + 1] = mode.height;
+		h[s + 3] = mode.format;
 		Atomics.store(h, s + 2, ++this.#published);
 		this.#back = Atomics.exchange(h, F_STATE, this.#back | FRESH) & 3;
 	}

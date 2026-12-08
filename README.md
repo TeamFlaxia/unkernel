@@ -82,7 +82,7 @@ overlayfs, behaves as it does on a server, because it runs the same code.
   on WebCodecs, and [serial ports](#serial-ports), [Bluetooth](#bluetooth)
   and [USB devices](#usb-devices) from Web Serial, Web Bluetooth and WebUSB.
 - **aarch64 user space**: ARMv8.0-A with FP and AdvSIMD plus the AES,
-  PMULL, SHA1, SHA2, SHA512, SHA3, CRC32 and LSE atomics extensions, so
+  PMULL, SHA1, SHA2, SHA512, SHA3, JSCVT, CRC32 and LSE atomics extensions, so
   distribution binaries and
   OpenSSL's hardware AES, GHASH and SHA paths run unchanged. aarch64 is a
   first-class port of
@@ -260,7 +260,7 @@ wasm speed, under unmodified binaries with a real MMU.
 | Approach | Kernel | User space | MMU |
 | --- | --- | --- | --- |
 | Whole-machine emulators (v86, JSLinux, container2wasm, QEMU's wasm build) | Linux, emulated | unmodified, emulated | emulated |
-| Syscall emulators | none: a runtime reimplements the syscalls | unmodified, emulated | the runtime's own |
+| Syscall emulators (WebVM / CheerpX) | none: a runtime reimplements the syscalls | unmodified, emulated | the runtime's own |
 | POSIX runtimes for wasm (Wasmer WASIX, WebContainers, BrowserPod) | none: a runtime provides the syscalls | rebuilt for wasm, or JavaScript | none |
 | Linux without an MMU (linux-wasm, tombl/linux, WasmLinux (LKL)) | Linux, native wasm | rebuilt for wasm | none |
 | **unkernel** | **Linux, native wasm** | **unmodified aarch64, emulated** | **real page tables** |
@@ -354,10 +354,13 @@ const { code, kind } = await vm.exited;          // 0, "halt"
 Importing `unkernel` picks the Node or browser entry automatically, and
 `unkernel/node` or `unkernel/web` selects one explicitly. The kernel ships
 in the package (`unkernel/unkernel.wasm`) and loads from next to the entry,
-streamed and compiled while it downloads. It carries a small base system
-that mounts a distro image read-only under an overlay root and runs its
-init; `createKernel()` without `distro` boots the base shell
-(busybox and unkernel's tools), which needs no download.
+streamed and compiled while it downloads. Vite's dev server before Vite 8
+pre-bundles the entry away from it (and from the GL and Vulkan renderers'
+files): there, add `optimizeDeps: { exclude: ["unkernel"] }` to the Vite
+config. It carries a small base system that mounts a distro image
+read-only under an overlay root and runs its init; `createKernel()`
+without `distro` boots the base shell (busybox and unkernel's tools),
+which needs no download.
 
 The distro images are not in the package. On Node, `fetchDistro("alpine")`
 (or `"debian"`) downloads one once from the GitHub release of the
@@ -404,6 +407,20 @@ const net = fetchRoutes(wispBackend("wss://wisp.example/"), {
 named hosts with the host's `fetch()` and passes everything else to `inner`
 (`undefined`: nothing else). The page uses it to fetch Debian packages from
 a CORS mirror instead of through its Wisp proxy.
+
+```js
+const allowed = new Set(["example.org", "registry.npmjs.org"]);
+const net = policyBackend(wispBackend("wss://wisp.example/"),
+  ({ transport, name }) => transport === "tcp" && !!name && allowed.has(name),
+  { connectByName: true });
+```
+
+`policyBackend(inner, policy)` asks `policy` before each connection and UDP
+flow reaches `inner`: allow, refuse, or `{ host, port }` to send it
+elsewhere. On ports 443 and 80 it reads the name from the guest's TLS
+ClientHello (SNI) or HTTP `Host` first. That name is whatever the guest
+sent, so with `connectByName` the connection goes to the name that was
+checked rather than to the address the guest chose.
 
 ### Join a tailnet
 
@@ -469,7 +486,9 @@ faster, in the origin private file system (`backend: "opfs"`, for a kernel
 in a worker: `{ kind: "data", template: "bundled", backend: "opfs" }`);
 `migrateDataDisk()` moves one from IndexedDB to OPFS. Anything that implements
 `BlockDevice` works too, and a disk of your own can be the root:
-`cmdline: "console=hvc0 root=/dev/wda rw"` with `initrd: null`.
+`cmdline: "console=hvc0 root=/dev/wda rw"` with `initrd: null`. The kernel
+takes at most 16 disks, `/dev/wda` to `/dev/wdp`, the distro image
+included; `createKernel()` rejects more with a `BootError`.
 
 `distro` takes an image of your own too: an erofs or ext4 file system
 labelled `kwroot` with an aarch64 user space, a working `/bin/sh`, and an
@@ -478,7 +497,8 @@ executable `/usr/local/sbin/kw-init` or `/sbin/init` that runs
 `exec()`, `spawn()` and mounts; both come from the base, laid over the
 image), plus `/usr/lib/kw-distro` (a name of `[a-z0-9]+`) for its changes
 to be kept on a data disk, and optionally an account `user` with `sudo`
-without a password (programs run as root without it). The build of the
+without a password (programs run as root without it, and the SDK logs a
+warning). The build of the
 released images (`guest/build.sh distro`, [guest/README.md](guest/README.md),
 Adding a distro) is the reference; those also carry a header that tells
 the SDK which part of the image a boot reads, to fetch it ahead over HTTP.
@@ -510,7 +530,9 @@ distro images programs run as the user `user` (uid 1000, in
 `/home/user`), who has `sudo` without a password; pass `user: "root"` (or
 another name or uid) to run as someone else. The default is the account
 `user` where the guest's `/etc/passwd` has one, and root otherwise: the
-base shell is root's, and so is an image of your own without that account.
+base shell is root's, and so is an image of your own without that account,
+for which the SDK logs one warning per kernel (through `log`) at the first
+program that names no `user`.
 
 A program gets a fixed environment, not a login shell's: the account's
 `HOME`, `USER`, `LOGNAME` and `SHELL`, a `PATH` of `/run/kw/bin`,
@@ -523,10 +545,12 @@ account's home unless `cwd` says otherwise. A program that cannot start
 rejects `exec()` and `spawn()` with a `PtyError` whose `code` is
 `"EREMOTE"` and whose message is the guest's: `kwtty: exec NAME: No such
 file or directory` (or `Permission denied`), `kwtty: chdir DIR: ...` for a
-bad `cwd`, `kwtty: no user NAME`. A program that starts and fails is not an
-error: `exec()` resolves with its `exitCode`. A guest that does not run
-unkernel's terminal server rejects with `ETIMEDOUT` after `timeout` (30 s
-by default).
+bad `cwd`, `kwtty: no user NAME`. Its `stage` (`"exec"`, `"chdir"` or
+`"user"`) and `guestCode` (the errno name, such as `"ENOENT"`, `"EACCES"`
+or `"ENOTDIR"`; none for an unknown user) say the same without parsing. A
+program that starts and fails is not an error: `exec()` resolves with its
+`exitCode`. A guest that does not run unkernel's terminal server rejects
+with `ETIMEDOUT` after `timeout` (30 s by default).
 
 On every distro image, `node`, `npm`, `npx`, `bun`, `bunx`, `uv`, `uvx`,
 `claude`, `opencode` and `fx` are shims at the end of `PATH` (a version the
@@ -892,7 +916,7 @@ the machine run on, `{ stop: true }` stops it, and `{ commit }` stops it only
 once the snapshot is stored, so a failed save never loses the machine.
 Disks are not copied: a restore needs the same disks, unwritten since, and
 the same devices and CPU count, or `createKernel()` rejects with the reason.
-Host mounts (in worker mode only with `commit`) and detachable sessions
+Host mounts and detachable sessions
 survive a restore, and only a session on a pty can be detachable; other
 vsock sessions and TCP connections are reset. The encoded size grows with
 `memoryMiB` even for an idle guest (the base shell: 22 MiB at 512 MiB,
@@ -925,19 +949,23 @@ Node (2026-12-01, Alpine), `createKernel()` resolved about 150 ms later
 with `worker: true` (starting the worker), and from then on an `exec()`
 round trip (about 2.5 ms) and guest code ran at the same speed in both
 modes. In worker mode a snapshot taken while host file systems are mounted
-needs `commit`.
+keeps the guest at the snapshot point until its disks are durable and the
+mounts are saved, as with `commit`, also when the guest runs on afterwards.
 
-An SMP kernel boots on several CPUs with `cpus: 4` (at most 16, the
-kernel's limit), each CPU in a thread of its own on one shared memory. The
-bundled kernel carries the SMP kernel as a patch, which `createKernel()`
-applies when `cpus` is above 1, inline or in a worker. A kernel you pass as
-a `WebAssembly.Module` is used as it is, so compile it with
-`loadKernelModule(source, { smp: true })`; a kernel without SMP boots on one
-CPU and says so only in `log`. In browsers several CPUs need a cross-origin
-isolated page and `worker: true`, because a CPU blocks while it waits for
-another, which a page's main thread may not (without them the kernel boots
-on one CPU, again with a line in `log`); `webCpuBlocker()` says why it cannot,
-and `vm.stats().cpus` how many CPUs the kernel got.
+An SMP kernel boots on several CPUs with `cpus: 4` (at most `MAX_CPUS`,
+16, the kernel's limit), each CPU in a thread of its own on one shared
+memory. The bundled kernel carries the SMP kernel as a patch, which
+`createKernel()` applies when `cpus` is above 1, inline or in a worker. A
+kernel you pass as a `WebAssembly.Module` is used as it is, so compile it
+with `loadKernelModule(source, { smp: true })`. In browsers several CPUs
+need a cross-origin isolated page and `worker: true`, because a CPU blocks
+while it waits for another, which a page's main thread may not;
+`webCpuBlocker()` says why a page cannot. A kernel that cannot have the
+CPUs asked for (more than `MAX_CPUS`, a kernel without SMP, a thread that
+cannot start CPU threads) boots anyway, with a line in `log`:
+`vm.stats().cpus` is the number the guest runs on, and
+`vm.stats().cpuLimit` is then `{ requested, reason }`, with a reason such
+as `"max"`, `"module-not-smp"` or `"not-isolated"`.
 
 On a server, `worker: true` keeps the event loop free at no cost in speed,
 and `cpus: 4` gets most of what more CPUs give (about 3x on parallel work;
@@ -980,6 +1008,12 @@ guest memory, and `/tmp`, `/run` and `/dev/shm` are memory too, with or
 without one: each is a tmpfs capped at half the guest's memory, and they
 share it. For more scratch space, raise `memoryMiB`, or attach a data disk
 and write outside `/tmp`.
+
+Guest address-space layout randomisation (ASLR) is off by default: the
+bundled initramfs sets `kernel.randomize_va_space` to 0, so a program gets
+the same addresses in every run, which kwemu runs faster (it reuses code
+compiled by earlier processes) and more evenly.
+`aslr: true` (the CLI's `--aslr`) turns it on.
 
 The SDK has some limits, on top of the kernel's [known
 limits](#-known-limits). There is no guest agent beyond terminal sessions, so
@@ -1069,7 +1103,7 @@ GPL-2.0-or-later). [THIRD-PARTY.md](THIRD-PARTY.md), in the package and on
 the page at `/licenses.md`, lists what is not unkernel's, with the notices
 its licenses ask for. The distro images it downloads hold the distributions'
 packages, which keep their own licenses. The
-kernel's source is Linux 7.3.4 plus
+kernel's source is Linux 7.3.8 plus
 [kernel/patches/linux](kernel/patches/linux) (`arch/wasm` is based on
 linux-wasm's). Those patches and
 `kernel/tools/fake-llvm` are GPL-2.0-only, and the patches in

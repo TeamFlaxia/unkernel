@@ -56,19 +56,49 @@ class Out {
 		b.set(this.buf.subarray(0, this.n));
 		this.buf = b;
 	}
-	bytes(u8: Uint8Array) {
-		this.grow(u8.length);
-		this.buf.set(u8, this.n);
-		this.n += u8.length;
+	bytes(u8: Uint8Array, start: number, end: number) {
+		const length = end - start;
+		this.grow(length);
+		if (length < 32) {
+			// Short spans are common between rewritten immediates.
+			for (let i = 0; i < length; i++) this.buf[this.n + i] = u8[start + i]!;
+		} else {
+			this.buf.set(u8.subarray(start, end), this.n);
+		}
+		this.n += length;
 	}
 	uleb(v: number) {
 		this.grow(10);
+		this.n = this.#writeUleb(this.n, v);
+	}
+	#writeUleb(at: number, v: number): number {
 		do {
 			let b = v % 128;
 			v = Math.floor(v / 128);
 			if (v) b |= 0x80;
-			this.buf[this.n++] = b;
+			this.buf[at++] = b;
 		} while (v);
+		return at;
+	}
+	reserveSize(width: number): number {
+		this.grow(width);
+		const at = this.n;
+		this.n += width;
+		return at;
+	}
+	finishSize(at: number, width: number) {
+		const start = at + width;
+		const length = this.n - start;
+		let actual = 1;
+		for (let v = length; v >= 128; v = Math.floor(v / 128)) actual++;
+		const shift = actual - width;
+		// Most bodies keep their original length field width.
+		if (shift !== 0) {
+			if (shift > 0) this.grow(shift);
+			this.buf.copyWithin(start + shift, start, this.n);
+			this.n += shift;
+		}
+		this.#writeUleb(at, length);
 	}
 	sleb(v: number | bigint) {
 		this.grow(11);
@@ -115,8 +145,10 @@ export type ImmKind = "func" | "global" | "type" | "blocktype" | "const32" | "co
 /**
  * Walk one function body's instructions, calling `imm(kind, value, start, end)`
  * for each index or address immediate. Exported for the build tool.
+ * With data bounds, only report addresses in that half-open interval.
  */
-export function walkBody(w: Uint8Array, p: number, end: number, imm: (kind: ImmKind, v: number | bigint, s: number, e: number) => void): void {
+export function walkBody(w: Uint8Array, p: number, end: number, imm: (kind: ImmKind, v: number | bigint, s: number, e: number) => void,
+	dataBounds?: readonly [number, number]): void {
 	const uleb = () => {
 		let v = 0, s = 1, c: number;
 		do { c = w[p++]!; v += (c & 0x7f) * s; s *= 128; } while (c & 0x80);
@@ -141,11 +173,14 @@ export function walkBody(w: Uint8Array, p: number, end: number, imm: (kind: ImmK
 		if (c & 0x40) v -= mul;
 		return v;
 	};
+	const address = (kind: "offset" | "const32" | "const64", v: number | bigint, start: number) => {
+		if (!dataBounds || (typeof v === "number" && v >= dataBounds[0] && v < dataBounds[1])) imm(kind, v, start, p);
+	};
 	const memarg = () => {
 		const a = uleb();
 		if (a & 0x40) uleb(); // memory index (multi-memory)
 		const s = p, o = uleb();
-		imm("offset", o, s, p);
+		address("offset", o, s);
 	};
 	const blocktype = () => {
 		const b = w[p]!;
@@ -167,8 +202,8 @@ export function walkBody(w: Uint8Array, p: number, end: number, imm: (kind: ImmK
 		case 0x1c: { const n = uleb(); p += n; break; }
 		case 0x23: case 0x24: { const s = p, g = uleb(); imm("global", g, s, p); break; }
 		case 0x3f: case 0x40: uleb(); break;
-		case 0x41: { const s = p, v = sleb(); imm("const32", v, s, p); break; }
-		case 0x42: { const s = p, v = sleb(); imm("const64", v, s, p); break; }
+		case 0x41: { const s = p, v = sleb(); address("const32", v, s); break; }
+		case 0x42: { const s = p, v = sleb(); address("const64", v, s); break; }
 		case 0x43: p += 4; break;
 		case 0x44: p += 8; break;
 		case 0xd0: p++; break;
@@ -217,14 +252,21 @@ export function applyRemap(base: Uint8Array, m: Remap): Uint8Array {
 		return v;
 	};
 	const n = uleb();
-	const body = new Out(code[3] - code[2] + (1 << 16));
-	body.uleb(n);
-	const fn = new Out(1 << 16);
-	const hasData = m.data.length > 0;
+	const out = new Out(base.length + (1 << 16));
+	out.bytes(base, 0, code[1] + 1);
+	const codeWidth = code[2] - code[1] - 1;
+	const codeSize = out.reserveSize(codeWidth);
+	out.uleb(n);
+	// m.data holds [start, end, delta] triples, sorted and disjoint (as
+	// kernel/tools/kwremap.mjs makes them, and mapData()'s search needs): the
+	// first start and the last end bound every value mapData() can move.
+	const dataBounds = [m.data[0] ?? Infinity, m.data[m.data.length - 2] ?? -Infinity] as const;
 	const map = (t: Int32Array, v: number) => (v < t.length ? t[v]! : v);
 	for (let i = 0; i < n; i++) {
+		const sizeAt = p;
 		const size = uleb(), start = p, end = p + size;
-		fn.n = 0;
+		const width = start - sizeAt;
+		const functionSize = out.reserveSize(width);
 		let last = start;
 		walkBody(base, start, end, (kind, v, s, e) => {
 			let nv: number | bigint;
@@ -233,29 +275,23 @@ export function applyRemap(base: Uint8Array, m: Remap): Uint8Array {
 			case "global": nv = map(m.globals, v as number); break;
 			case "type": case "blocktype": nv = map(m.types, v as number); break;
 			case "offset":
-				if (!hasData) return;
 				nv = mapData(m.data, v as number);
 				break;
 			default:
-				if (!hasData || typeof v !== "number" || v <= 0 || v > 0xffffffff) return;
+				if (typeof v !== "number" || v <= 0 || v > 0xffffffff) return;
 				nv = mapData(m.data, v);
 			}
 			if (nv === v) return;
-			fn.bytes(base.subarray(last, s));
-			if (kind === "const32" || kind === "const64" || kind === "blocktype") fn.sleb(nv);
-			else fn.uleb(nv as number);
+			out.bytes(base, last, s);
+			if (kind === "const32" || kind === "const64" || kind === "blocktype") out.sleb(nv);
+			else out.uleb(nv as number);
 			last = e;
-		});
-		fn.bytes(base.subarray(last, end));
-		body.uleb(fn.n);
-		body.bytes(fn.buf.subarray(0, fn.n));
+		}, dataBounds);
+		out.bytes(base, last, end);
+		out.finishSize(functionSize, width);
 		p = end;
 	}
-	const out = new Out(base.length + body.n - (code[3] - code[2]) + 16);
-	out.bytes(base.subarray(0, code[1]));
-	out.uleb(10);
-	out.uleb(body.n);
-	out.bytes(body.buf.subarray(0, body.n));
-	out.bytes(base.subarray(code[3]));
+	out.finishSize(codeSize, codeWidth);
+	out.bytes(base, code[3], base.length);
 	return out.buf.subarray(0, out.n);
 }

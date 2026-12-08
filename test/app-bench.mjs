@@ -10,7 +10,7 @@
 //   node test/app-bench.mjs [--rounds N] [--runs N] [--cpus N] [--stats] [NAME=]BUNDLE.wasm[,VAR=VALUE...] ...
 //
 // VAR=VALUE after a bundle sets test/app-bench.sh's variables for that
-// variant (ASLR=0, BUN_CPU=...), so one bundle can be listed twice.
+// variant (ASLR=2, BUN_CPU=...), so one bundle can be listed twice.
 // Without a bundle: vendor/build/bundle/unkernel.wasm. --cpus 2 boots the
 // SMP kernel of each bundle. One boot takes about a minute. The disk is
 // opened with --snapshot, so several runs can share it. --stats passes

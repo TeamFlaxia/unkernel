@@ -550,6 +550,82 @@
 	.kw-app .field.h-8 { height: var(--hit); }
 }
 
+/* ---- a window's sidebar that collapses to a drawer (components/SplitView.tsx,
+   whose top lists the parts): wide, the sidebar is a column; collapsed, a
+   header with the menu button and the page's title, and the sidebar a
+   drawer over the rest, inside the view. In the components layer, so
+   utilities win; the themes restyle it under their scope. */
+@layer components {
+	.split-view {
+		--split-w: min(17.5rem, calc(100% - 3.5rem)); --split-dur: .25s; --split-ease: cubic-bezier(.2, .8, .2, 1);
+		--split-scrim: rgb(0 0 0 / 45%); --split-shown: 1;
+		position: relative; display: flex; flex-direction: column; height: 100%; overflow: clip;
+		background: var(--color-bg); color: var(--color-fg);
+	}
+	.split-main { display: flex; flex: 1 1 auto; min-height: 0; }
+	.split-view[data-collapsed] > .split-main { flex-direction: column; }
+	.split-sidebar { display: flex; flex: none; min-height: 0; }
+	.split-content { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+	.split-footer {
+		display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px;
+		padding: 8px 12px; border-top: 1px solid var(--color-line); background: var(--color-surface); user-select: none; -webkit-user-select: none;
+	}
+	/* Collapsed, the footer as on a phone: its text on a row of its own, the buttons sharing the next. */
+	.split-view[data-collapsed] > .split-footer > p { flex-basis: 100%; }
+	.split-view[data-collapsed] > .split-footer > .btn { flex: 1 1 0; }
+	/* Collapsed: the header. */
+	.split-header {
+		display: flex; flex: none; align-items: center; gap: 6px; height: 44px; padding: 0 8px;
+		border-bottom: 1px solid var(--color-line); background: var(--color-surface); user-select: none; -webkit-user-select: none;
+	}
+	.split-menu {
+		position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px;
+		min-width: 32px; height: 32px; border-radius: 6px; color: var(--color-muted); transition: background-color .12s, color .12s;
+		&:hover, &[aria-expanded="true"] { background: var(--color-hover); color: var(--color-fg); }
+	}
+	.split-menu-icon { display: flex; }
+	.split-menu-label { display: none; }
+	.split-menu-dot {
+		position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%;
+		background: var(--color-warn); box-shadow: 0 0 0 2px var(--color-surface);
+	}
+	.split-menu[data-attention="err"] > .split-menu-dot { background: var(--color-err); }
+	.split-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/1.2 var(--font-sans); letter-spacing: -0.01em; }
+	/* Collapsed: the drawer, closed off to the left (hidden once it is out). */
+	.split-view[data-collapsed] > .split-main > .split-sidebar {
+		position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; flex-direction: column; width: var(--split-w);
+		border-right: 1px solid var(--color-line); background: var(--color-surface);
+		transform: translateX(-100%); visibility: hidden; touch-action: pan-y;
+		transition: transform var(--split-dur) var(--split-ease), visibility 0s linear var(--split-dur), box-shadow var(--split-dur);
+	}
+	.split-view[data-open] > .split-main > .split-sidebar {
+		transform: none; visibility: visible; box-shadow: 0 0 32px rgb(0 0 0 / 28%);
+		transition: transform var(--split-dur) var(--split-ease), box-shadow var(--split-dur);
+	}
+	.split-view[data-dragging] > .split-main > .split-sidebar { visibility: visible; transition: none; }
+	/* Sideways moves on the drawer are its swipe, also over its scrolling list (the nearest scroller's touch-action counts). */
+	.split-view[data-collapsed] > .split-main > .split-sidebar * { touch-action: pan-y; }
+	.split-sidebar-head {
+		display: flex; flex: none; align-items: center; height: 44px; padding: 0 16px;
+		border-bottom: 1px solid var(--color-line); font: 600 14px/1.2 var(--font-sans); user-select: none; -webkit-user-select: none;
+	}
+	.split-scrim {
+		position: absolute; z-index: 1; inset: 0; background: var(--split-scrim); opacity: 0; pointer-events: none; touch-action: pan-y;
+		transition: opacity var(--split-dur) linear;
+	}
+	.split-view[data-open] > .split-scrim { opacity: 1; pointer-events: auto; }
+	.split-view[data-dragging] > .split-scrim { opacity: var(--split-shown); transition: none; }
+	.split-edge { position: absolute; z-index: 1; top: 0; bottom: 0; left: 0; display: none; width: 16px; touch-action: pan-y; }
+	@media (pointer: coarse) {
+		.split-header { height: 48px; padding: 0 4px; }
+		.split-menu { min-width: var(--hit); height: var(--hit); }
+		.split-edge { display: block; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.split-view :is(.split-sidebar, .split-scrim) { transition-duration: 0s !important; transition-delay: 0s !important; }
+	}
+}
+
 /* ---- the top bar (components/TopBar.tsx, #topbar): a thin strip across
    the top, over the top safe area. The workspace (#workspace, Workspace.tsx)
    starts --tb-space below the top safe area: the bar's height, or nothing
@@ -857,8 +933,8 @@
 	box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
 }
 .dock-tile[data-off]:active .dock-face { transform: none; }
-.tabs > button[data-off] { opacity: .38; cursor: default; background: none; color: var(--color-faint); }
-.tabs > button { transition: opacity .3s ease-out, background-color .15s, color .15s; }
+.tab-new[data-off] { opacity: .38; cursor: default; background: none; color: var(--color-faint); }
+.tab-new { transition: opacity .3s ease-out, background-color .15s, color .15s; }
 
 /* ---- the shortcuts HUD (components/KeysHud.tsx) --------------------------
    While the prefix is armed: a flat glass panel (the Dock's blur under

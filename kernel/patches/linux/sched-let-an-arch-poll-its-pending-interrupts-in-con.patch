@@ -31,7 +31,7 @@ Link: https://github.com/pithings/unkernel/issues/6
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
-@@ -8023,8 +8023,17 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
+@@ -8060,8 +8060,17 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
  #endif /* CONFIG_RT_MUTEXES */
  
  #if !defined(CONFIG_PREEMPTION) || defined(CONFIG_PREEMPT_DYNAMIC)

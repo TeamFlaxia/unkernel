@@ -22,6 +22,13 @@ not redone. Waits that a wakeup does not end (wait_event*()) also end
 while kw_park_pending(), and kcompactd, kswapd and kjournald2 then skip
 their work and go back to the park point.
 
+psimon, the PSI poll worker that a privileged task starts by writing a
+trigger to /proc/pressure/* (as systemd does), parks at the top of its
+loop, which becomes a function of its own for that. Its wait ends while
+kw_park_pending() too, and it takes the wakeup flag after the wait
+instead of in the wait condition, so a wait that a park ended polls
+nothing and consumes no wakeup.
+
 The TREE_RCU grace-period kthread parks at the top of its loop, but only
 while no grace period is in progress or requested: a kernel thread that
 waits for one (synchronize_rcu(), rcu_barrier(), as a netns teardown's
@@ -40,12 +47,13 @@ Without CONFIG_KW_PARK all helpers are empty inlines.
  include/linux/kw_park.h       | 80 +++++++++++++++++++++++++++++++++++
  kernel/kthread.c              | 11 +++++
  kernel/rcu/tree.c             | 32 +++++++++++---
+ kernel/sched/psi.c            | 21 ++++++---
  kernel/smpboot.c              |  2 +
  kernel/workqueue.c            |  4 ++
  mm/compaction.c               | 23 ++++++++--
  mm/oom_kill.c                 |  5 ++-
  mm/vmscan.c                   | 19 ++++++++-
- 12 files changed, 202 insertions(+), 15 deletions(-)
+ 13 files changed, 218 insertions(+), 20 deletions(-)
  create mode 100644 include/linux/kw_park.h
 
 diff --git a/drivers/base/devtmpfs.c b/drivers/base/devtmpfs.c
@@ -377,6 +385,57 @@ diff --git a/kernel/rcu/tree.c b/kernel/rcu/tree.c
  /*
   * Report a full set of quiescent states to the rcu_state data structure.
   * Invoke rcu_gp_kthread_wake() to awaken the grace-period kthread if
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -139,6 +139,7 @@
+ #include <linux/sched/clock.h>
+ #include <linux/workqueue.h>
+ #include <linux/psi.h>
++#include <linux/kw_park.h>
+ #include "sched.h"
+ 
+ static int psi_bug __read_mostly;
+@@ -735,24 +736,34 @@ static void psi_rtpoll_work(struct psi_group *group)
+ 	mutex_unlock(&group->rtpoll_trigger_lock);
+ }
+ 
+-static int psi_rtpoll_worker(void *data)
++static int psi_rtpoll_loop(void *data)
+ {
+ 	struct psi_group *group = (struct psi_group *)data;
+ 
+-	sched_set_fifo_low(current);
+-
+ 	while (true) {
++		/* Nothing held, no wait queue entry: re-entering the loop is all. */
++		kw_park_point(psi_rtpoll_loop, data);
+ 		wait_event_interruptible(group->rtpoll_wait,
+-				atomic_cmpxchg(&group->rtpoll_wakeup, 1, 0) ||
+-				kthread_should_stop());
++				atomic_read(&group->rtpoll_wakeup) ||
++				kthread_should_stop() || kw_park_pending());
+ 		if (kthread_should_stop())
+ 			break;
++		/* No wakeup to take: a pending park ended the wait. */
++		if (!atomic_cmpxchg(&group->rtpoll_wakeup, 1, 0))
++			continue;
+ 
+ 		psi_rtpoll_work(group);
+ 	}
+ 	return 0;
+ }
+ 
++static int psi_rtpoll_worker(void *data)
++{
++	sched_set_fifo_low(current);
++
++	return psi_rtpoll_loop(data);
++}
++
+ static void poll_timer_fn(struct timer_list *t)
+ {
+ 	struct psi_group *group = timer_container_of(group, t, rtpoll_timer);
 diff --git a/kernel/smpboot.c b/kernel/smpboot.c
 --- a/kernel/smpboot.c
 +++ b/kernel/smpboot.c
@@ -524,7 +583,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  #include <linux/freezer.h>
  #include <linux/memcontrol.h>
  #include <linux/migrate.h>
-@@ -7494,10 +7495,10 @@ static void kswapd_try_to_sleep(pg_data_t *pgdat, int alloc_order, int reclaim_o
+@@ -7499,10 +7500,10 @@ static void kswapd_try_to_sleep(pg_data_t *pgdat, int alloc_order, int reclaim_o
   * If there are applications that are active memory-allocators
   * (most normal use), this basically shouldn't matter.
   */
@@ -537,7 +596,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  	pg_data_t *pgdat = (pg_data_t *)p;
  	struct task_struct *tsk = current;
  
-@@ -7519,9 +7520,21 @@ static int kswapd(void *p)
+@@ -7524,9 +7525,21 @@ static int kswapd(void *p)
  	WRITE_ONCE(pgdat->kswapd_order, 0);
  	WRITE_ONCE(pgdat->kswapd_highest_zoneidx, MAX_NR_ZONES);
  	atomic_set(&pgdat->nr_writeback_throttled, 0);
@@ -559,7 +618,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  		alloc_order = reclaim_order = READ_ONCE(pgdat->kswapd_order);
  		highest_zoneidx = kswapd_highest_zoneidx(pgdat,
  							highest_zoneidx);
-@@ -7529,6 +7542,8 @@ static int kswapd(void *p)
+@@ -7534,6 +7547,8 @@ static int kswapd(void *p)
  kswapd_try_sleep:
  		kswapd_try_to_sleep(pgdat, alloc_order, reclaim_order,
  					highest_zoneidx);

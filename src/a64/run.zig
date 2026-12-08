@@ -40,9 +40,9 @@ comptime {
     // common.zig's register views rely on sp following x30.
     std.debug.assert(@offsetOf(Regs, "sp") == 31 * 8);
     // Optional features: common.Feature matches the KW_ISA_* bits.
-    for (.{ "aes", "pmull", "sha1", "sha2", "crc32", "lse", "sha512", "sha3" }, .{ kw_h.KW_ISA_AES, kw_h.KW_ISA_PMULL, kw_h.KW_ISA_SHA1, kw_h.KW_ISA_SHA2, kw_h.KW_ISA_CRC32, kw_h.KW_ISA_LSE, kw_h.KW_ISA_SHA512, kw_h.KW_ISA_SHA3 }) |name, v|
+    for (.{ "aes", "pmull", "sha1", "sha2", "crc32", "lse", "sha512", "sha3", "jscvt" }, .{ kw_h.KW_ISA_AES, kw_h.KW_ISA_PMULL, kw_h.KW_ISA_SHA1, kw_h.KW_ISA_SHA2, kw_h.KW_ISA_CRC32, kw_h.KW_ISA_LSE, kw_h.KW_ISA_SHA512, kw_h.KW_ISA_SHA3, kw_h.KW_ISA_JSCVT }) |name, v|
         std.debug.assert(c.featureBit(@field(c.Feature, name)) == v);
-    std.debug.assert(@typeInfo(c.Feature).@"enum".fields.len == 8);
+    std.debug.assert(@typeInfo(c.Feature).@"enum".fields.len == 9);
 }
 
 fn event(cpu: *Cpu, kind: core.Kind, access: u32, addr: u64, insn: u64) u32 {

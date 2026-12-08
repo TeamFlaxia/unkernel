@@ -816,5 +816,7 @@ test "a64 jit branch: compiled loops leave when another CPU rewrites their code 
         try tt.expectEqual(want, m.cpu.icount);
         try tt.expectEqual(@as(u64, 0x10004), m.regs.pc);
         if (l.p0.len > 4) try tt.expect(regionFormed(&m));
+        // The new SVC runs compiled (jitcore.zig, code_syscall).
+        try tt.expectEqual(@as(u64, 0), m.cpu.priv.jit.handbacks);
     }
 }

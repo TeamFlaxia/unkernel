@@ -23,9 +23,10 @@
 // thread, kills; on --messages a clean refusal), and that a module is sent only
 // when the host has not compiled it for that file (rewrites in the guest
 // and on the host). Each program runs in a worker of its own:
-// it checks that the guest and its console go on while one computes, that
-// a kill ends the worker at once, and two programs at a time. It prints the
-// time of a compute loop as wasm on the host (cold, then with the compiled
+// it checks that the guest and its console go on while one computes, the
+// server's busy time (stats.busyMs: one thread computing, none waiting for
+// its stdin or making small requests while the guest computes), that a kill ends the worker at once, and two programs at a
+// time. It prints the time of a compute loop as wasm on the host (cold, then with the compiled
 // module cached) and as aarch64 in the guest, how fast a small program
 // starts with and without idle workers, a 16 MiB copy through kwwasi and
 // what one small request costs.
@@ -201,8 +202,41 @@ try {
 		failed++;
 		console.log("FAIL the guest or its console stalled while a program computed");
 	}
+	// stats.busyMs (the page's CPU figure counts it: the guest's /proc/stat sees kwwasi asleep): a computing program
+	// is one thread running, one waiting for its stdin or making small requests none, and nothing runs once they are gone.
+	const busyRate = async (ms: number) => {
+		const t = performance.now(), b = wasi.stats.busyMs; // this order, and the reverse after: a stall between the reads cannot inflate the rate
+		await sleep(ms);
+		const b1 = wasi.stats.busyMs;
+		return (b1 - b) / (performance.now() - t);
+	};
+	const busyChecks: [string, number, (r: number) => boolean][] = [["computing", await busyRate(1000), (r) => r > 0.9 && r < 1.05]];
 	await check("kill -9 of a computing program", "kill -9 $(cat /tmp/w/bg.pid) && sleep 0.1 && ! kill -0 $(cat /tmp/w/bg.pid) 2>/dev/null", { code: 0 });
 	console.log(`ok   its worker gone ${(await until(quiet, 2000, "the killed program's worker to end")).toFixed(0)} ms after the guest saw it die`);
+	busyChecks.push(["none running", await busyRate(300), (r) => r === 0]);
+	// Measured once it made its first request: before, its worker starts (a new one: the kill ended the idle ones), which counts.
+	const asked = wasi.stats.requests;
+	await sh("{ sleep 4 | /root/work/cat.wasm; } >/dev/null 2>&1 &");
+	await until(() => wasi.stats.running === 1 && wasi.stats.requests > asked, 5000, "the program reading its stdin");
+	await sleep(200);
+	busyChecks.push(["waiting for its stdin", await busyRate(1000), (r) => r < 0.05]);
+	await until(quiet, 5000, "the stdin reader to end");
+	// One that only makes small requests while the guest keeps its CPU (inline, also the owner's thread) busy: its
+	// requests take long, and it waits through them (its worker counts its waits; this side sees each request late).
+	await sh("{ while :; do :; done; } >/dev/null 2>&1 & echo $! > /tmp/w/spin.pid");
+	const asked2 = wasi.stats.requests;
+	await sh("/root/work/calls.wasm write 100000000 >/dev/null 2>&1 & echo $! > /tmp/w/calls.pid");
+	await until(() => wasi.stats.running === 1 && wasi.stats.requests > asked2 + 5, 10000, "the program making requests");
+	busyChecks.push(["small requests while the guest computes", await busyRate(3000), (r) => r < 0.15]);
+	await sh("kill $(cat /tmp/w/calls.pid) $(cat /tmp/w/spin.pid)");
+	await until(quiet, 5000, "the requesting program to end");
+	for (const [what, r, ok] of busyChecks) {
+		if (ok(r)) console.log(`ok   busyMs, ${what}: ${r.toFixed(3)} of a thread`);
+		else {
+			failed++;
+			console.log(`FAIL busyMs, ${what}: ${r.toFixed(3)} of a thread`);
+		}
+	}
 
 	// Killed in the middle of a computation: the status, and the worker ends at once.
 	for (const [sig, code] of [["INT", 130], ["KILL", 137]] as const) {
@@ -686,6 +720,9 @@ async function snapshotCheck() {
 	} finally {
 		await vm2.stop();
 	}
+	// That program's worker was idle (kept for the next one); the machine's stop ends it, without close().
+	await until(() => wasi.stats.workers === 0, 2000, "the resumed machine's idle worker to end at its stop");
+	console.log(`ok   stopping the resumed machine ended its idle worker (stats ${JSON.stringify(wasi.stats)})`);
 }
 console.log(failed ? `${failed} failure(s)` : "all passed");
 process.exit(failed ? 1 : 0);

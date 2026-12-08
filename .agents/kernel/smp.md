@@ -20,9 +20,34 @@ The host side: js.md, CPU threads.
   (setup_arch) makes them possible and present, capped by `nr_cpus=`, and
   takes kwemu's 9 MiB state for each from memblock (CPU 0's is static).
 - `__cpu_up()` calls `wasm_cpu_start(cpu, idle)`: the host starts a thread
-  with a new instance, which enters the export `kw_secondary_entry(idle)`
+  with a new instance, or lets the one it started with the first CPU run
+  (js.md, CPU threads), which enters the export `kw_secondary_entry(idle)`
   (entry.S), then `kw_secondary_start()` (smp.c). `__cpu_up()` waits up to
   30 s for it to come online.
+- **After boot.** By default `smp_init()` brings up CPU 0 only
+  (`kw_smp_init_cpus()` sets `setup_max_cpus` to 1 unless `maxcpus=` is
+  given), and the first time CPU 0 idles for 20 ms or more once init
+  runs (`SYSTEM_RUNNING`, `kw_smp_idle()` in `kw_idle()`), or idles at all
+  a second after its first idle then, a work item brings up the rest with
+  `cpu_device_up()`, which needs no `HOTPLUG_CPU`. Shorter idles are boot
+  waiting for the host: in a browser the disk's reads are asynchronous,
+  and with the first idle as the trigger the CPUs came up in the middle of
+  Alpine's boot. Each CPU's kwemu has its own decoded and compiled code,
+  so boot's short programs ran colder spread over several CPUs, even with
+  the threads started early (js.md, CPU threads): Alpine's prompt on 4
+  CPUs came about 0.43 s after the kernel's start with the bring-up in
+  `smp_init()`, 0.24 s after (one CPU: 0.24 s; Node, cold, median of 9,
+  2026-12-05). A
+  console shell right at the prompt may still see one CPU; `kwtty serve`
+  listens only once every present CPU is online and active (`nproc` counts
+  the affinity mask, and a CPU is online before it is active), so `exec()`
+  sees every CPU. kwparkd brings up what is left before a park cycle
+  (`kw_smp_bringup_sync()`): a CPU that came up after a snapshot would
+  find no state to resume. `kw.smp=boot` brings them up in `smp_init()`;
+  `kw.smp=NS` sets the idle in ns (0: the first). `kwtty serve` polls
+  every 25 ms, longer than that idle, and does not wait with `nosmp`,
+  `kw.smp=boot` or a `maxcpus=` other than NR_CPUS (the kernel brings up
+  what it will before init then).
 - **The data-segment flag.** With a shared memory every instance's start
   function initialises the passive data segments unless the word
   `__wasm_init_memory_flag` is 2. wasm-ld places it past `_end`, in memory
@@ -32,10 +57,58 @@ The host side: js.md, CPU threads.
   word, and a secondary's host checks that it reads 2 before it
   instantiates.
 - Per-CPU memory is percpu-km (mm/Kconfig allows `NEED_PER_CPU_KM` on SMP
-  with `VMALLOC_FLAT`) with the generic `setup_per_cpu_areas()`. Spinlocks
-  are asm-generic's ticket locks with the wait out of line, taken out of
-  turn by default (Waiting for another CPU); rwlocks are queued
-  (`ARCH_USE_QUEUED_RWLOCKS`); RCU is TREE_RCU.
+  with `VMALLOC_FLAT`) with the generic `setup_per_cpu_areas()`. A chunk
+  is one block of CPUs x unit pages. `pcpu_alloc()` first makes it with
+  GFP_NOIO under `pcpu_alloc_mutex`, which cannot compact, so once the
+  page cache fills memory no free block of that order may be left. When
+  that fails and the caller allows IO and FS, the block is taken outside
+  the mutex with `alloc_contig_pages()`, which isolates an aligned range,
+  drops its clean page cache and migrates the rest; such a chunk is freed
+  with `free_contig_range()`, and the patch selects MEMORY_ISOLATION for
+  it. The allocating task may hold a locked folio in that range (one it
+  added for readahead), so the range is taken as direct compaction runs,
+  with PF_MEMALLOC (`memalloc_noreclaim_save()`): migration skips a
+  locked folio instead of waiting for it, the range fails and the next one
+  is tried, and the new pages come from free memory or the reserves
+  without reclaim (at most the chunk's size); the spare's work item
+  (below) holds no lock and still waits. If the range fails too, the chunks are searched once more before the
+  allocation fails. A work item keeps one spare chunk made ahead: it runs
+  at boot and when an allocation takes the last free chunk, and tries the
+  free lists before a range (mm/percpu-km.c). Range isolation checks whole
+  pageblocks, so `kw_smp.config` makes them small (config.md). Measured
+  2026-12-04/05 on main b5d1726 (3 runs per CPU count and load; up to
+  1500 pods, each a memory cgroup holding a process in its own mount and
+  network namespace,
+  made while a loop rereads more than RAM from the files of a vfat disk or
+  from the raw disk): with only the GFP_NOIO attempt the runs made 1149,
+  1250-1499 and 1500 pods (files) and 991, 1500 and 1500 (raw disk) at 4
+  CPUs, 119-684 and 715-1007 at 8, and 3-17 and 249-399 at 16; with the
+  range path and the spare, 4 and 8 CPUs make 1500 pods in every run, and
+  16 CPUs make 1500 with files. Two limits remain, both seen only at 16
+  CPUs. The chunk's metadata is one 128 KiB `__vmalloc()` at every CPU
+  count, physically contiguous with VMALLOC_FLAT, and can fail under the
+  same load (seen at 1277 and 1436 pods with files). And Linux allocates a
+  block device's page cache unmovable (`GFP_USER`, block/bdev.c), so under
+  the raw-disk reread most pageblocks turn Unmovable, slab and page tables
+  reach every range, and `alloc_contig_pages()` fails (1426-1472 pods, 5
+  of 5 runs). The slowest pod took 40-80 ms (30-60 ms without). The spare
+  chunk costs 256 KiB, 512 KiB and 1 MiB at 4, 8 and 16 CPUs. At 2 CPUs,
+  where a chunk (128 KiB) is smaller than a pageblock, one run per page
+  cache made 1500 pods.
+  On main 7b3d700 (2026-12-07: Linux 7.3.8, and the other CPUs brought
+  up after boot), with the same load and 3 runs each, main itself made
+  3 to 32 pods with files and 293 to 1022 on the raw disk at 8 and 16
+  CPUs. With this code the raw disk made 1500 in every run at 4, 8 and 16
+  CPUs. With files, every run whose reader kept reading stopped on the
+  chunk's metadata: 1206 pods at 4 CPUs, 1435, 1060 and 1061 at 8, and
+  133 at 16. In the other four (two at 4 CPUs, two at 16) the reader hung
+  in state D, so the page cache was no longer under load, and they made
+  1500. A bisect points to bringing the CPUs up after boot: with
+  `kw.smp=boot` 8 CPUs make 1500 in 3 of 3 runs and 16 CPUs 1500, 1392
+  and 1500, and no reader hangs.
+- Spinlocks are asm-generic's ticket locks with the wait out of line,
+  taken out of turn by default (Waiting for another CPU); rwlocks are
+  queued (`ARCH_USE_QUEUED_RWLOCKS`); RCU is TREE_RCU.
 - Parking and snapshots work (a rendezvous of every CPU in the idle loop,
   led by CPU 0; a restore starts every CPU's idle task again and needs the
   snapshot's CPU count: parking.md, SMP).
@@ -48,7 +121,11 @@ the arch side is in process.c). `thread.stack_cpu` is the CPU whose host
 holds the task's stack. `__ret_from_fork()` holds the task there with
 `migrate_disable()` from its first run, which the scheduler honours
 everywhere (`cpus_ptr` becomes that CPU once it switches out;
-`sched_getaffinity()` still shows the user's mask). A fork child starts
+`sched_getaffinity()` still shows the user's mask). Nothing may take
+`cpus_ptr` for a task's affinity: `cpuset_fork()` gives a child that stays
+in its parent's cpuset (not the root one) the parent's `cpus_mask` (its own
+patch, cgroup/cpuset; kwtest's `cpuset fork:`), where `cpus_ptr` would pin
+it to one CPU (`nproc` 1 under systemd). A fork child starts
 unheld (`copy_thread()` resets the copied hold), so new tasks spread at
 fork. A held task is let go (`sched_stay_release()`, kernel/sched/core.c:
 `migrate_enable()`, plus a move to an allowed CPU if its affinity excludes

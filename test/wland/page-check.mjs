@@ -63,6 +63,13 @@
 //             the terminal takes the keys, Ctrl-A w back and foot has them
 //             again; picking the app's terminal tab (#term-tab-N) leaves the
 //             Wayland windows too
+//   --layout  the keyboard layout (Settings > Keyboard, KW.wayland.setLayout):
+//             foot running cat gets the US keymap by default (Auto: headless
+//             Chromium tells no layout), French chosen while it runs types
+//             AZERTY's characters for an AZERTY keyboard's keys (Shift+1 1,
+//             é, AltGr+0 @) and is kept (kw.keymap), German QWERTZ's (ß, ü,
+//             AltGr+Q @); a fresh page with French kept starts wland with
+//             it, and Auto goes back to US
 //   --pacing  frame pacing with a client that redraws continuously:
 //             weston-simple-shm (and foot under heavy output) for a few
 //             seconds each, commits per second, the reads' share of the
@@ -118,7 +125,7 @@
 //      goes idle and the new page fetches nothing of wland, and a plain
 //      `foot` typed in that terminal maps (the relay dials again)
 //
-//   node test/wland/page-check.mjs [--port N] [--cpus N] [--only worker|inline] [--apps] [--gtk] [--keys] [--pacing] [--all] [--gpu] [--chromium] [--firefox] [--suspend] [--fresh] [--built] [--output DIR] [--chrome BIN] [--timeout S] [--shots DIR] [--keep-open] [--verbose]
+//   node test/wland/page-check.mjs [--port N] [--cpus N] [--only worker|inline] [--apps] [--gtk] [--keys] [--layout] [--pacing] [--all] [--gpu] [--chromium] [--firefox] [--suspend] [--fresh] [--built] [--output DIR] [--chrome BIN] [--timeout S] [--shots DIR] [--keep-open] [--verbose]
 //
 // --fresh skips the prepared disk: the foot tile installs its packages with
 // apt over the page's network (the internet; minutes) before foot maps; use
@@ -268,7 +275,7 @@ try {
 	ws.onmessage = (m) => {
 		const msg = JSON.parse(m.data);
 		if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
-		if (msg.method === "Network.requestWillBeSent" && /\/wland[/_.-]|wland_client|\/assets\/client-[\w-]+\.js/.test(msg.params.request.url)) {
+		if (msg.method === "Network.requestWillBeSent" && /\/wland[/_.-]|wland_client|\/assets\/(client|keymaps)-[\w-]+\.js/.test(msg.params.request.url)) {
 			wlandRequests.push({ url: msg.params.request.url.replace(/^https?:\/\/[^/]+/, ""), at: Number(secs()) });
 			say(`page requests ${msg.params.request.url}`);
 		}
@@ -314,7 +321,7 @@ try {
 		if (!await waitFor("typeof globalThis.KW?.ready === 'function'", 120000)) throw new Error(`the page did not load: ${await evaluate("location.href + ' | ' + document.body?.innerText.replace(/\\s+/g, ' ').slice(0, 600)").catch((e) => e.message)}`);
 		await evaluate("KW.ready().then(() => 1)");
 	};
-	const base = `http://127.0.0.1:${port}/?distro=debian${cpus !== "0" ? `&cpus=${cpus}` : ""}&mem=${firefoxTest ? 2048 : 1024}&autosuspend=0&askleave=0&autohide=0`;
+	const base = `http://127.0.0.1:${port}/?distro=debian${cpus !== "0" ? `&cpus=${cpus}` : ""}&mem=${firefoxTest ? 2048 : 1024}&autosuspend=0&askleave=0&desktop=unkernel`;
 
 	// --- input as a keyboard and a mouse send it (Input.dispatch*) ---
 	const MOD = { alt: 1, ctrl: 2, meta: 4, shift: 8 };
@@ -993,6 +1000,66 @@ addEventListener("scroll",T);addEventListener("resize",T);addEventListener("keyd
 			say(`${mode}: the page's frame rate: ${raf} rAF/s`);
 			await measure("simple-shm", "weston-simple-shm", "simple-shm");
 			await measure("foot-busy", `foot -T busy sh -c "yes | tr y x"`, "busy");
+		}
+
+		// --layout: the keyboard layout (Settings > Keyboard, KW.wayland.setLayout; web/src/wayland/keymap.ts)
+		if (want("--layout") && firstMode) {
+			await cleanupApps();
+			const symbols = () => evaluate(`/xkb_symbols\\s+"([^"]*)"/.exec(KW.wayland.wland()?.engine.keymap().text ?? "")?.[1] ?? null`);
+			/** What a keyboard of that layout sends for each key: [code, key (the browser's, which the page passes on), mods]. */
+			const typeKeys = async (keys) => {
+				for (const [code, key, mods = []] of keys) {
+					if (mods.includes("altgr")) {
+						await send("Input.dispatchKeyEvent", { type: "rawKeyDown", code: "AltRight", key: "AltGraph", windowsVirtualKeyCode: 225 });
+						await send("Input.dispatchKeyEvent", { type: "keyDown", code, key, text: key, windowsVirtualKeyCode: 0 });
+						await send("Input.dispatchKeyEvent", { type: "keyUp", code, key, windowsVirtualKeyCode: 0 });
+						await send("Input.dispatchKeyEvent", { type: "keyUp", code: "AltRight", key: "AltGraph", windowsVirtualKeyCode: 225 });
+						await sleep(15);
+					} else await press(code, key, key.length === 1 ? key.toUpperCase().charCodeAt(0) : 13, mods, key.length === 1 ? { text: key } : {});
+				}
+				await press(...special("Enter"));
+			};
+			/** foot running `cat > FILE` (its tty in canonical mode: the line arrives at Enter), focused, then the keys; FILE's text (trimmed). */
+			const typedIn = async (title, keys, before) => {
+				const file = `/tmp/wl-layout-${title}`;
+				await sh(`rm -f ${file}`);
+				await launch(`foot -T ${title} sh -c 'cat > ${file}'`, title);
+				if (!await waitWindow(title)) return `no window (${await sh(`tail -3 /tmp/wl-${title}.log`)})`;
+				await sleep(1500);
+				await clickWindow(title);
+				if (before) await before();
+				await typeKeys(keys);
+				const got = await fileFor(file, /./, 10000);
+				await cleanupApps();
+				return got;
+			};
+			// AZERTY: Q and A swapped, the digits shifted (Shift+1 types 1, plain 1 types &, 2 é), AltGr+0 @
+			const FR = [["KeyQ", "a"], ["KeyA", "q"], ["KeyW", "z"], ["Semicolon", "m"], ["Digit1", "1", ["shift"]], ["Digit1", "&"], ["Digit2", "é"], ["Digit0", "@", ["altgr"]]];
+			// QWERTZ: Y and Z swapped, Shift+7 /, AltGr+Q @, ß and ü
+			const DE = [["KeyY", "z"], ["KeyZ", "y"], ["Digit7", "/", ["shift"]], ["KeyQ", "@", ["altgr"]], ["Minus", "ß"], ["BracketLeft", "ü"]];
+			const startChoice = await evaluate("KW.wayland.layout()"), startSymbols = await symbols();
+			// The default (Auto; headless Chromium tells no layout, or US): the US keymap, as before the setting (Q A W ; on its keys).
+			const us = await typedIn("us", FR);
+			// Changed while the app runs: its keyboard gets the new keymap at once.
+			const fr = await typedIn("fr", FR, async () => { await evaluate(`KW.wayland.setLayout("fr")`); await sleep(500); });
+			const frSymbols = await symbols(), kept = await evaluate(`localStorage.getItem("kw.keymap")`);
+			await evaluate(`KW.wayland.setLayout("de")`);
+			const de = await typedIn("de", DE);
+			report("layout: US by default; French and German chosen live type their characters (AltGr too), kept as kw.keymap",
+				startChoice === "auto" && /_us_/.test(startSymbols ?? "") && us.startsWith("qaw;") && fr === "aqzm1&é@" && /_fr_/.test(frSymbols ?? "") && kept === "fr" && de === "zy/@ßü",
+				`start: ${startChoice}, symbols ${startSymbols}; US: ${JSON.stringify(us)}; fr: ${JSON.stringify(fr)} (symbols ${frSymbols}, kw.keymap ${kept}); de: ${JSON.stringify(de)}`);
+			// A fresh page with the layout kept: wland starts with it (createWland's keymap), and fetches the layouts only with wland.
+			await evaluate(`KW.wayland.setLayout("fr")`);
+			await openPage(`${base}${param}`);
+			wlandRequests = [];
+			const idle = await evaluate("KW.wayland.loaded()");
+			const frAgain = await typedIn("fr2", FR);
+			const frSymbols2 = await symbols();
+			await evaluate(`KW.wayland.setLayout("auto")`);
+			const back = await symbols(), kept2 = await evaluate(`localStorage.getItem("kw.keymap")`);
+			report("layout: a fresh page starts wland with the kept layout; Auto again goes back to US",
+				idle === false && frAgain === "aqzm1&é@" && /_fr_/.test(frSymbols2 ?? "") && /_us_/.test(back ?? "") && !kept2,
+				`wland loaded before an app: ${idle}; fr: ${JSON.stringify(frAgain)} (symbols ${frSymbols2}); Auto: symbols ${back}, kw.keymap ${JSON.stringify(kept2)}; wland fetched ${JSON.stringify(wlandRequests.map((r) => r.url.replace(/\?.*/, "")))}`);
 		}
 
 		// S: suspend with foot running, resume with a plain load

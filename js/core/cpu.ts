@@ -23,12 +23,51 @@ import { JitHost } from "./jit.ts";
 import { ERRNO, STACK_DROPPED, dropStack, never, stackDropped, yieldToEventLoop } from "./wasi.ts";
 import { errorText } from "./output.ts";
 
+/**
+ * The most CPUs the SMP kernel runs on (NR_CPUS of
+ * arch/wasm/configs/kw_smp.config): a kernel asked for more is offered
+ * this many.
+ */
+export const MAX_CPUS = 16;
+
+/**
+ * Why a kernel runs on fewer CPUs than asked for: more than MAX_CPUS
+ * ("max"); a kernel without SMP: a WebAssembly.Module compiled from a
+ * bundle that carries the SMP kernel without loadKernelModule(source,
+ * { smp: true }) ("module-not-smp"), or no SMP kernel at all
+ * ("kernel-not-smp"); or a thread that cannot start CPU threads: a browser
+ * page that is not cross-origin isolated ("not-isolated"), a browser's
+ * main thread ("not-worker"), or a platform or engine without what CPU
+ * threads need ("unsupported"). All but "max" leave one CPU.
+ */
+export type CpuLimitReason = "max" | "module-not-smp" | "kernel-not-smp" | "not-isolated" | "not-worker" | "unsupported";
+
+/** The kernel got fewer CPUs than `requested` (InstanceStats.cpuLimit). */
+export interface CpuLimit {
+	/** The CPUs asked for (CreateKernelOptions.cpus). */
+	requested: number;
+	reason: CpuLimitReason;
+}
+
+/** Why a thread cannot start CPU threads (Platform.whyNoCpus). */
+export interface CpuBlocker {
+	reason: "not-isolated" | "not-worker" | "unsupported";
+	message: string;
+}
+
 /** What CPU 0's host sends to start a CPU (structured-cloneable). */
 export interface CpuInit {
 	/** The CPU number (1..). */
 	cpu: number;
-	/** The idle task (kw_secondary_entry's argument). */
+	/** The idle task (kw_secondary_entry's argument), unless `go` brings it. */
 	idle: bigint;
+	/**
+	 * A thread started before the kernel asks for it (Kernel.startCpu()):
+	 * it instantiates the module, then waits until [0] is 1 (wasm_cpu_start)
+	 * and takes the idle task from the BigInt64 at [1] (bytes 8..15). One
+	 * that fails before then sets [0] to 2 (compareExchange, as the host).
+	 */
+	go?: Int32Array;
 	/**
 	 * The kernel is a restored snapshot: enter kw_secondary_resume, which
 	 * runs the CPU's saved idle task on, instead of kw_secondary_entry
@@ -171,9 +210,12 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 		Atomics.or(i32, init.irqWord0 >> 2, IPI_STOP);
 		Atomics.notify(i32, init.irqWord0 >> 2);
 	};
+	// A thread still waiting for its turn (CpuInit.go) that fails claims
+	// its go word (2) instead: the host drops it and starts its CPU afresh,
+	// and the session, CPU 0 included, runs on.
 	const fatal = (msg: string) => {
 		port.post({ t: "fatal", msg: `CPU ${cpu}: ${msg}` });
-		stopCpu0();
+		if (!init.go || Atomics.compareExchange(init.go, 0, 0, 2) !== 0) stopCpu0();
 	};
 	// JSPI is per thread in principle (a browser's worker may lack what its page has).
 	if (typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function") {
@@ -333,6 +375,18 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 	jit.attach(ex);
 	retFromFork = WebAssembly.promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as typeof retFromFork;
 	const entry = WebAssembly.promising(ex[entryName] as (idle: bigint) => unknown);
+	let idle = init.idle;
+	if (init.go) {
+		const go = init.go;
+		// A pending Atomics.waitAsync does not keep Node's worker alive: a timer does, meanwhile.
+		const alive = setInterval(() => {}, 1 << 30);
+		while (Atomics.load(go, 0) === 0) {
+			const w = Atomics.waitAsync(go, 0, 0);
+			if (w.async) await w.value;
+		}
+		clearInterval(alive);
+		idle = new BigInt64Array(go.buffer)[1]!;
+	}
 	port.post({ t: "running" });
-	entry(init.idle).then(() => trap(new Error(`${entryName} returned`)), trap);
+	entry(idle).then(() => trap(new Error(`${entryName} returned`)), trap);
 }

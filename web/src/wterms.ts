@@ -305,7 +305,7 @@ export function createTerminals(opts: TerminalsOptions): Terminals {
 	}
 
 	function list(): TerminalInfo[] {
-		return [{ n: 0, name: "con", state: "open", current: current() === 0, window: windowOf(0)?.id }, ...[...terms.values()].sort((a, b) => a.n - b.n).map(info)];
+		return [{ n: 0, name: "console", state: "open", current: current() === 0, window: windowOf(0)?.id }, ...[...terms.values()].sort((a, b) => a.n - b.n).map(info)];
 	}
 
 	function pixels(t: OpenTerm) {

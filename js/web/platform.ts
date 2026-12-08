@@ -17,7 +17,7 @@ import type { GlModuleSource } from "../core/gl.ts";
 import type { Platform } from "../core/instance.ts";
 import type { VkPlatform } from "../core/vk.ts";
 import { DEFAULT_MEMORY_FALLBACK_MIB, autoMemoryMiB } from "./memory.ts";
-import { spawnWebCpu, webCpuBlocker } from "./cpu.ts";
+import { spawnWebCpu, webCpuBlock } from "./cpu.ts";
 import { webDevices } from "./devices.ts";
 import { loadTailscale } from "../core/tailscale-load.ts";
 import { spawnWebWorker } from "./worker.ts";
@@ -33,7 +33,7 @@ export function webPlatform(defaultKernel: URL, gl?: GlModuleSource, vk?: VkPlat
 		defaultMemoryFallbackMiB: [...DEFAULT_MEMORY_FALLBACK_MIB],
 		spawnWorker: spawnWebWorker,
 		spawnCpu: spawnWebCpu,
-		whyNoCpus: webCpuBlocker,
+		whyNoCpus: () => webCpuBlock(),
 		absoluteUrl: (src) => new URL(src, location.href).href,
 		devices: webDevices,
 		// A distro URL (relative to the page) as a read-only "http" spec: read lazily with Range requests, no IndexedDB.

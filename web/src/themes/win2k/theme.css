@@ -1,0 +1,774 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (C) 2026 Pooya Parsa <pooya@pi0.io> */
+/* The win2k desktop theme: every rule under :root[data-desktop="win2k"]
+   (themes/types.ts). The classic look, re-drawn (NOTICE.md), in the Standard
+   scheme's system colours whatever the page's colour theme (data-theme),
+   with the classic prompt's black terminals. In order: the scheme and the page's tokens set from it, the pixel glyphs
+   (data URIs, drawn for this theme), the type, the wallpaper, the windows
+   (Caption.tsx) and the Terminal windows' tabs, the taskbar (Taskbar.tsx,
+   Tray.tsx), tooltips (tip.ts), menus and popovers, the Start menu
+   (StartMenu.tsx), the desktop's icons (DesktopIcons.tsx), the page's
+   controls (buttons, fields, check boxes, radios, sliders, scroll bars),
+   message boxes, the toast as a balloon, the system apps, the shortcuts
+   HUD, the snap preview, and compact mode (the page's parts in these
+   colours). Square corners, no shadows, no blur and no translucency in the
+   chrome; 1 px bevels (box-shadow insets, crisp at any device pixel ratio).
+
+   The bevels (system colours: Hilight, Light = ButtonFace, Shadow, DkShadow):
+   - raised (a button): Hilight / DkShadow outside, Light / Shadow inside;
+   - a window's or a menu's frame: Light / DkShadow outside, Hilight / Shadow inside;
+   - sunken (a field, a list): Shadow / Hilight outside, DkShadow / Light inside;
+   - pressed: DkShadow / Hilight outside, Shadow / Light inside;
+   - thin (the notification area, a status pane): Shadow / Hilight. */
+
+/* ---- the scheme (Windows Standard) and the page's tokens ------------------------------
+   One look whatever the page's colour theme (index.tsx: scheme "light"): the selector
+   also matches :root[data-theme], so it outranks style.css's light tokens, and every
+   token of the page's dark defaults that the chrome reads is set over. */
+:root[data-desktop="win2k"]:is([data-theme], :not([data-theme])) {
+	color-scheme: light;
+	--w-face: #d4d0c8;
+	--w-light: #d4d0c8;
+	--w-hilight: #fff;
+	--w-shadow: #808080;
+	--w-dk: #404040;
+	--w-frame-line: #000;
+	--w-text: #000;
+	--w-gray: #808080;
+	--w-window: #fff;
+	--w-window-text: #000;
+	--w-hl: #0a246a;
+	--w-hl-text: #fff;
+	--w-cap1: #0a246a;
+	--w-cap2: #a6caf0;
+	--w-cap-text: #fff;
+	--w-icap1: #808080;
+	--w-icap2: #c0c0c0;
+	--w-icap-text: #d4d0c8;
+	--w-desktop: #3a6ea5;
+	--w-info: #ffffe1;
+	--w-info-text: #000;
+	--w-link: #0000ee;
+
+	--w-raised: inset -1px -1px var(--w-dk), inset 1px 1px var(--w-hilight), inset -2px -2px var(--w-shadow), inset 2px 2px var(--w-light);
+	--w-frame: inset -1px -1px var(--w-dk), inset 1px 1px var(--w-light), inset -2px -2px var(--w-shadow), inset 2px 2px var(--w-hilight);
+	--w-sunken: inset 1px 1px var(--w-shadow), inset -1px -1px var(--w-hilight), inset 2px 2px var(--w-dk), inset -2px -2px var(--w-light);
+	--w-pressed: inset 1px 1px var(--w-dk), inset -1px -1px var(--w-hilight), inset 2px 2px var(--w-shadow), inset -2px -2px var(--w-light);
+	--w-default: inset 0 0 0 1px var(--w-frame-line), inset -2px -2px var(--w-dk), inset 2px 2px var(--w-hilight), inset -3px -3px var(--w-shadow), inset 3px 3px var(--w-light);
+	--w-default-pressed: inset 0 0 0 1px var(--w-frame-line), inset 0 0 0 2px var(--w-shadow);
+	--w-thin-in: inset 1px 1px var(--w-shadow), inset -1px -1px var(--w-hilight);
+	--w-thin-out: inset 1px 1px var(--w-hilight), inset -1px -1px var(--w-shadow);
+	--w-etched: inset 0 1px var(--w-shadow), inset 0 -1px var(--w-hilight);
+	/* Greyed text: GrayText with a Hilight copy 1 px down and right (the embossed look). */
+	--w-emboss: 1px 1px 0 var(--w-hilight);
+
+	/* Tahoma 8 pt (11 px), as the classic dialogs; where it is not installed, a system sans. */
+	--font-sans: Tahoma, "MS Sans Serif", "DejaVu Sans Condensed", "Noto Sans", "Liberation Sans", Arial, sans-serif;
+	--color-bg: var(--w-face);
+	--color-surface: var(--w-face);
+	--color-hover: #c4c0b8;
+	--color-line: var(--w-shadow);
+	--color-line-strong: var(--w-dk);
+	--color-fg: #000;
+	--color-muted: #000;
+	--color-faint: #555;
+	--color-ok: #008000;
+	--color-warn: #a05a00;
+	--color-err: #c00000;
+	--color-off: #808080;
+	--color-accent: #0a246a;
+	--color-ink: #000;
+	--tone-mem: #7c3aed;
+	--tone-disk: #0f766e;
+	--tone-net: #db2777;
+	--tone-gpu: #a16207;
+	--tone-vk: #c2410c;
+	--line-hover: var(--w-dk);
+
+	/* No top bar: the workspace reaches the page's top (compact mode has the page's, below). */
+	--tb-space: 0px;
+	/* The taskbar: 28 px. */
+	--dock-h: 28px;
+	/* The chrome around a window's body, as wayland/host.ts and display.ts read it (this and a 1 px
+	   border each side): the 4 px frame, the 18 px caption and the 1 px under it make 27 px tall. */
+	--wm-title: 25px;
+	--popover-bg: var(--w-face);
+	--popover-blur: none;
+	--popover-border: transparent;
+	--popover-shadow: none;
+	--alert-bg: var(--w-face);
+	--alert-border: transparent;
+	--alert-shadow: none;
+	--alert-dim: transparent;
+	--hud-bg: var(--w-face);
+	--hud-shadow: none;
+	--wm-border: transparent;
+	--wm-border-focus: transparent;
+	--wm-shadow: none;
+	--wm-shadow-focus: none;
+	--wm-title-bg: var(--w-face);
+	--wm-title-bg-focus: var(--w-face);
+	--wm-title-line: var(--w-shadow);
+	--wm-snap-bg: transparent;
+	--wm-snap-shadow: none;
+	--launcher-dim: transparent;
+	--launcher-panel: var(--w-face);
+	--launcher-panel-shadow: var(--w-frame);
+	--glass-bg: var(--w-face);
+	--glass-blur: none;
+	--glass-border: transparent;
+	--glass-sheen: none;
+	--glass-shadow: none;
+	--dock-face-bg: var(--w-face);
+	--dock-label-shadow: none;
+	--tb-shadow: none;
+	--tb-solid: var(--w-face);
+	--tb-plate: transparent;
+}
+/* Compact mode has the page's top bar and Dock (index.tsx). */
+:root[data-desktop="win2k"]:has(#app.compact) { --tb-space: var(--tb-h); --dock-h: 60px; }
+:root[data-desktop="win2k"].kb { --tb-space: 0px; }
+
+/* ---- the pixel glyphs: masks (drawn in the text's colour) and images ---- */
+:root[data-desktop="win2k"] {
+	--w-g-close: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='14' viewBox='0 0 16 14' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M4 3h2v1h-2zM10 3h2v1h-2zM5 4h2v1h-2zM9 4h2v1h-2zM6 5h4v1h-4zM7 6h2v1h-2zM6 7h4v1h-4zM5 8h2v1h-2zM9 8h2v1h-2zM4 9h2v1h-2zM10 9h2v1h-2z'/%3E%3C/svg%3E");
+	--w-g-min: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='14' viewBox='0 0 16 14' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M4 9h6v2h-6z'/%3E%3C/svg%3E");
+	--w-g-max: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='14' viewBox='0 0 16 14' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M3 2h9v2h-9zM3 4h1v7h-1zM11 4h1v7h-1zM4 10h7v1h-7z'/%3E%3C/svg%3E");
+	--w-g-restore: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='14' viewBox='0 0 16 14' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M5 1h6v2h-6zM10 3h1v4h-1zM5 3h1v1h-1zM9 6h1v1h-1zM3 4h6v2h-6zM3 6h1v4h-1zM8 6h1v4h-1zM4 9h4v1h-4z'/%3E%3C/svg%3E");
+	--w-g-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' viewBox='0 0 4 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 0h1v7h-1zM1 1h1v5h-1zM2 2h1v3h-1zM3 3h1v1h-1z'/%3E%3C/svg%3E");
+	--w-g-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M6 0h1v1h-1zM5 1h2v1h-2zM0 2h1v1h-1zM4 2h3v1h-3zM0 3h2v1h-2zM3 3h3v1h-3zM0 4h5v1h-5zM1 5h3v1h-3zM2 6h1v1h-1z'/%3E%3C/svg%3E");
+	--w-g-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' viewBox='0 0 7 4' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 0h7v1h-7zM1 1h5v1h-5zM2 2h3v1h-3zM3 3h1v1h-1z'/%3E%3C/svg%3E");
+	--w-g-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M3 0h2v8h-2zM0 3h8v2h-8z'/%3E%3C/svg%3E");
+	--w-g-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='5' viewBox='0 0 7 5' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 0h2v1h-2zM5 0h2v1h-2zM1 1h2v1h-2zM4 1h2v1h-2zM2 2h3v1h-3zM1 3h2v1h-2zM4 3h2v1h-2zM0 4h2v1h-2zM5 4h2v1h-2z'/%3E%3C/svg%3E");
+	--w-mb-error: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='15' cy='15' r='13.5' fill='%23c00000'/%3E%3Ccircle cx='15' cy='15' r='13.5' fill='none' stroke='%23600000'/%3E%3Cpath d='M10 10l10 10M20 10L10 20' stroke='%23fff' stroke-width='3' stroke-linecap='square'/%3E%3C/svg%3E");
+	--w-mb-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M15.5 2.5l13.5 25.5h-27z' fill='%23ffd800' stroke='%23000' stroke-linejoin='round'/%3E%3Cpath d='M14 10h3l-.6 10h-1.8z' fill='%23000'/%3E%3Crect x='14' y='22' width='3' height='3' fill='%23000'/%3E%3C/svg%3E");
+	--w-mb-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='15' cy='15' r='13.5' fill='%23fff' stroke='%23000'/%3E%3Crect x='13.5' y='7' width='3' height='3' fill='%230000c0'/%3E%3Cpath d='M11.5 12.5h5v9h2v2h-7v-2h2v-7h-2z' fill='%230000c0'/%3E%3C/svg%3E");
+	--w-mb-pause: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='15' cy='15' r='13.5' fill='%23fff' stroke='%23000'/%3E%3Cpath d='M11 9h3v12h-3zM16 9h3v12h-3z' fill='%23404040'/%3E%3C/svg%3E");
+}
+:root[data-desktop="win2k"] {
+	--w-sb-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23d4d0c8' d='M0 0h15v1h-15zM0 1h1v14h-1z'/%3E%3Cpath fill='%23404040' d='M0 15h16v1h-16zM15 0h1v15h-1z'/%3E%3Cpath fill='%23ffffff' d='M1 1h13v1h-13zM1 2h1v12h-1z'/%3E%3Cpath fill='%23808080' d='M1 14h14v1h-14zM14 1h1v13h-1z'/%3E%3Cpath fill='%23000000' d='M7 6h1v1h-1zM6 7h3v1h-3zM5 8h5v1h-5zM4 9h7v1h-7z'/%3E%3C/svg%3E");
+	--w-sb-up-in: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23808080' d='M0 0h16v1h-16zM0 1h1v15h-1zM15 1h1v15h-1zM1 15h14v1h-14z'/%3E%3Cpath fill='%23000000' d='M8 7h1v1h-1zM7 8h3v1h-3zM6 9h5v1h-5zM5 10h7v1h-7z'/%3E%3C/svg%3E");
+	--w-sb-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23d4d0c8' d='M0 0h15v1h-15zM0 1h1v14h-1z'/%3E%3Cpath fill='%23404040' d='M0 15h16v1h-16zM15 0h1v15h-1z'/%3E%3Cpath fill='%23ffffff' d='M1 1h13v1h-13zM1 2h1v12h-1z'/%3E%3Cpath fill='%23808080' d='M1 14h14v1h-14zM14 1h1v13h-1z'/%3E%3Cpath fill='%23000000' d='M4 6h7v1h-7zM5 7h5v1h-5zM6 8h3v1h-3zM7 9h1v1h-1z'/%3E%3C/svg%3E");
+	--w-sb-down-in: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23808080' d='M0 0h16v1h-16zM0 1h1v15h-1zM15 1h1v15h-1zM1 15h14v1h-14z'/%3E%3Cpath fill='%23000000' d='M5 7h7v1h-7zM6 8h5v1h-5zM7 9h3v1h-3zM8 10h1v1h-1z'/%3E%3C/svg%3E");
+	--w-sb-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23d4d0c8' d='M0 0h15v1h-15zM0 1h1v14h-1z'/%3E%3Cpath fill='%23404040' d='M0 15h16v1h-16zM15 0h1v15h-1z'/%3E%3Cpath fill='%23ffffff' d='M1 1h13v1h-13zM1 2h1v12h-1z'/%3E%3Cpath fill='%23808080' d='M1 14h14v1h-14zM14 1h1v13h-1z'/%3E%3Cpath fill='%23000000' d='M9 4h1v7h-1zM8 5h1v5h-1zM7 6h1v3h-1zM6 7h1v1h-1z'/%3E%3C/svg%3E");
+	--w-sb-left-in: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23808080' d='M0 0h16v1h-16zM0 1h1v15h-1zM15 1h1v15h-1zM1 15h14v1h-14z'/%3E%3Cpath fill='%23000000' d='M10 5h1v7h-1zM9 6h1v5h-1zM8 7h1v3h-1zM7 8h1v1h-1z'/%3E%3C/svg%3E");
+	--w-sb-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23d4d0c8' d='M0 0h15v1h-15zM0 1h1v14h-1z'/%3E%3Cpath fill='%23404040' d='M0 15h16v1h-16zM15 0h1v15h-1z'/%3E%3Cpath fill='%23ffffff' d='M1 1h13v1h-13zM1 2h1v12h-1z'/%3E%3Cpath fill='%23808080' d='M1 14h14v1h-14zM14 1h1v13h-1z'/%3E%3Cpath fill='%23000000' d='M6 4h1v7h-1zM7 5h1v5h-1zM8 6h1v3h-1zM9 7h1v1h-1z'/%3E%3C/svg%3E");
+	--w-sb-right-in: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v16h-16z'/%3E%3Cpath fill='%23808080' d='M0 0h16v1h-16zM0 1h1v15h-1zM15 1h1v15h-1zM1 15h14v1h-14z'/%3E%3Cpath fill='%23000000' d='M7 5h1v7h-1zM8 6h1v5h-1zM9 7h1v3h-1zM10 8h1v1h-1z'/%3E%3C/svg%3E");
+	--w-combo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='17' viewBox='0 0 16 17' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v17h-16z'/%3E%3Cpath fill='%23ffffff' d='M0 0h15v1h-15zM0 1h1v15h-1z'/%3E%3Cpath fill='%23404040' d='M0 16h16v1h-16zM15 0h1v16h-1z'/%3E%3Cpath fill='%23d4d0c8' d='M1 1h13v1h-13zM1 2h1v13h-1z'/%3E%3Cpath fill='%23808080' d='M1 15h14v1h-14zM14 1h1v14h-1z'/%3E%3Cpath fill='%23000000' d='M4 7h7v1h-7zM5 8h5v1h-5zM6 9h3v1h-3zM7 10h1v1h-1z'/%3E%3C/svg%3E");
+	--w-combo-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='17' viewBox='0 0 16 17' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M0 0h16v17h-16z'/%3E%3Cpath fill='%23ffffff' d='M0 0h15v1h-15zM0 1h1v15h-1z'/%3E%3Cpath fill='%23404040' d='M0 16h16v1h-16zM15 0h1v16h-1z'/%3E%3Cpath fill='%23d4d0c8' d='M1 1h13v1h-13zM1 2h1v13h-1z'/%3E%3Cpath fill='%23808080' d='M1 15h14v1h-14zM14 1h1v14h-1z'/%3E%3Cpath fill='%23ffffff' d='M5 8h7v1h-7zM6 9h5v1h-5zM7 10h3v1h-3zM8 11h1v1h-1z'/%3E%3Cpath fill='%23808080' d='M4 7h7v1h-7zM5 8h5v1h-5zM6 9h3v1h-3zM7 10h1v1h-1z'/%3E%3C/svg%3E");
+	--w-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23000000' d='M6 0h1v1h-1zM5 1h2v1h-2zM0 2h1v1h-1zM4 2h3v1h-3zM0 3h2v1h-2zM3 3h3v1h-3zM0 4h5v1h-5zM1 5h3v1h-3zM2 6h1v1h-1z'/%3E%3C/svg%3E");
+	--w-check-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23808080' d='M6 0h1v1h-1zM5 1h2v1h-2zM0 2h1v1h-1zM4 2h3v1h-3zM0 3h2v1h-2zM3 3h3v1h-3zM0 4h5v1h-5zM1 5h3v1h-3zM2 6h1v1h-1z'/%3E%3C/svg%3E");
+	--w-radio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffffff' d='M4 2h4v1h-4zM3 3h6v1h-6zM2 4h8v1h-8zM2 5h8v1h-8zM2 6h8v1h-8zM2 7h8v1h-8zM3 8h6v1h-6zM4 9h4v1h-4zM10 2h1v1h-1zM10 3h1v1h-1zM11 4h1v1h-1zM11 5h1v1h-1zM11 6h1v1h-1zM11 7h1v1h-1zM10 8h1v1h-1zM10 9h1v1h-1zM2 10h1v1h-1zM3 10h1v1h-1zM8 10h1v1h-1zM9 10h1v1h-1zM4 11h1v1h-1zM5 11h1v1h-1zM6 11h1v1h-1zM7 11h1v1h-1z'/%3E%3Cpath fill='%23808080' d='M4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM7 0h1v1h-1zM2 1h1v1h-1zM3 1h1v1h-1zM8 1h1v1h-1zM9 1h1v1h-1zM1 2h1v1h-1zM1 3h1v1h-1zM0 4h1v1h-1zM0 5h1v1h-1zM0 6h1v1h-1zM0 7h1v1h-1zM1 8h1v1h-1zM1 9h1v1h-1z'/%3E%3Cpath fill='%23404040' d='M4 1h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM7 1h1v1h-1zM2 2h1v1h-1zM3 2h1v1h-1zM8 2h1v1h-1zM2 3h1v1h-1zM1 4h1v1h-1zM1 5h1v1h-1zM1 6h1v1h-1zM1 7h1v1h-1zM2 8h1v1h-1z'/%3E%3Cpath fill='%23d4d0c8' d='M9 2h1v1h-1zM9 3h1v1h-1zM10 4h1v1h-1zM10 5h1v1h-1zM10 6h1v1h-1zM10 7h1v1h-1zM9 8h1v1h-1zM2 9h1v1h-1zM3 9h1v1h-1zM8 9h1v1h-1zM9 9h1v1h-1zM4 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1z'/%3E%3C/svg%3E");
+	--w-radio-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23d4d0c8' d='M4 2h4v1h-4zM3 3h6v1h-6zM2 4h8v1h-8zM2 5h8v1h-8zM2 6h8v1h-8zM2 7h8v1h-8zM3 8h6v1h-6zM4 9h4v1h-4zM9 2h1v1h-1zM9 3h1v1h-1zM10 4h1v1h-1zM10 5h1v1h-1zM10 6h1v1h-1zM10 7h1v1h-1zM9 8h1v1h-1zM2 9h1v1h-1zM3 9h1v1h-1zM8 9h1v1h-1zM9 9h1v1h-1zM4 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1z'/%3E%3Cpath fill='%23808080' d='M4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM7 0h1v1h-1zM2 1h1v1h-1zM3 1h1v1h-1zM8 1h1v1h-1zM9 1h1v1h-1zM1 2h1v1h-1zM1 3h1v1h-1zM0 4h1v1h-1zM0 5h1v1h-1zM0 6h1v1h-1zM0 7h1v1h-1zM1 8h1v1h-1zM1 9h1v1h-1z'/%3E%3Cpath fill='%23ffffff' d='M10 2h1v1h-1zM10 3h1v1h-1zM11 4h1v1h-1zM11 5h1v1h-1zM11 6h1v1h-1zM11 7h1v1h-1zM10 8h1v1h-1zM10 9h1v1h-1zM2 10h1v1h-1zM3 10h1v1h-1zM8 10h1v1h-1zM9 10h1v1h-1zM4 11h1v1h-1zM5 11h1v1h-1zM6 11h1v1h-1zM7 11h1v1h-1z'/%3E%3Cpath fill='%23404040' d='M4 1h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM7 1h1v1h-1zM2 2h1v1h-1zM3 2h1v1h-1zM8 2h1v1h-1zM2 3h1v1h-1zM1 4h1v1h-1zM1 5h1v1h-1zM1 6h1v1h-1zM1 7h1v1h-1zM2 8h1v1h-1z'/%3E%3C/svg%3E");
+	--w-radio-dot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23000000' d='M5 4h2v1h-2zM4 5h4v1h-4zM4 6h4v1h-4zM5 7h2v1h-2z'/%3E%3C/svg%3E");
+	--w-radio-dot-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23808080' d='M5 4h2v1h-2zM4 5h4v1h-4zM4 6h4v1h-4zM5 7h2v1h-2z'/%3E%3C/svg%3E");
+	--w-dither: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' viewBox='0 0 2 2' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffffff' d='M0 0h1v1h-1zM1 1h1v1h-1z'/%3E%3Cpath fill='%23d4d0c8' d='M1 0h1v1h-1zM0 1h1v1h-1z'/%3E%3C/svg%3E");
+}
+
+/* ---- the type, focus and selection; no blur, no rounded corners -------------- */
+:root[data-desktop="win2k"] {
+	& body { font-size: 11px; }
+	& :focus-visible { outline: 1px dotted var(--w-text); outline-offset: 1px; }
+	& ::selection { background: var(--w-hl); color: var(--w-hl-text); }
+	/* The chrome's text in the sans face (the terminals and the logs keep the mono one). */
+	& :is([role="menu"], [data-tb-pop], #launcher, #dock, #w2k-tip, .alert, .toast, .hud-panel, .wm-title, .w2k-sheet, .dock-stack, #topbar) { --font-mono: var(--font-sans); }
+	/* Square corners and no frosted glass anywhere (an explicit rule here still wins: zero specificity). */
+	& :where(*:not(.animate-spin), *::before, *::after) { border-radius: 0; }
+	& :where(*, *::before, *::after) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+	/* A pixel icon stays crisp when scaled. */
+	& :is(.w2k-glyph, .w2k-desk-img img) { image-rendering: pixelated; }
+}
+
+/* ---- the wallpaper --------------------------------------------------------------
+   Default (Settings, Desktop) is the Desktop colour, solid. */
+:root[data-desktop="win2k"] {
+	& #app, & .wallpaper > .wp-default { background: var(--w-desktop); }
+	& #desktop { background: none; }
+	/* Its thumbnail in Settings, Desktop (DesktopSettings.tsx: an inline style). */
+	& button[aria-label="Default"] > span:first-child { background: var(--w-desktop) !important; }
+}
+
+/* ---- windows: the 3D frame and the caption (Caption.tsx) ------------------------ */
+:root[data-desktop="win2k"] {
+	& .wm-win { padding: 4px; border: 0; border-radius: 0; background: var(--w-face); box-shadow: var(--w-frame); transition: none; }
+	& .wm-win[data-max] { padding: 0; box-shadow: none; }
+	& .wm-win[data-frame="none"] { padding: 0; box-shadow: none; }
+	& .wm-body { border-radius: 0; background: var(--w-face); transition: none; }
+	& .wm-win[data-frame="none"] .wm-body, & .wm-win[data-max] .wm-body { border-radius: 0; }
+	& .wm-title.w2k-caption {
+		position: relative; display: flex; flex: none; align-items: center; gap: 3px; height: 18px; margin-bottom: 1px; padding: 0 2px 0 2px;
+		border: 0; border-radius: 0; background: linear-gradient(to right, var(--w-icap1), var(--w-icap2)); color: var(--w-icap-text);
+		font: 700 11px/1 var(--font-sans); touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; transition: none;
+	}
+	& .wm-win[data-focused] .wm-title.w2k-caption { background: linear-gradient(to right, var(--w-cap1), var(--w-cap2)); color: var(--w-cap-text); }
+	& .w2k-sysicon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; padding: 0; background: none; }
+	& .w2k-sysicon:focus-visible { outline-offset: 0; }
+	& .w2k-title { flex: 1 1 auto; min-width: 0; overflow: hidden; padding-left: 1px; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+	& .w2k-capbtns { display: flex; flex: none; align-items: center; margin-left: 2px; }
+	& .w2k-capbtn[data-kind="close"] { margin-left: 2px; }
+	& .w2k-capbtn {
+		position: relative; flex: none; width: 16px; height: 14px; padding: 0; background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-text);
+	}
+	& .w2k-capbtn::before { content: ""; position: absolute; inset: 0; background-color: currentColor; -webkit-mask: no-repeat 0 0 / 16px 14px; mask: no-repeat 0 0 / 16px 14px; }
+	& .w2k-capbtn[data-kind="close"]::before { -webkit-mask-image: var(--w-g-close); mask-image: var(--w-g-close); }
+	& .w2k-capbtn[data-kind="min"]::before { -webkit-mask-image: var(--w-g-min); mask-image: var(--w-g-min); }
+	& .w2k-capbtn[data-kind="max"]::before { -webkit-mask-image: var(--w-g-max); mask-image: var(--w-g-max); }
+	& .w2k-capbtn[data-kind="restore"]::before { -webkit-mask-image: var(--w-g-restore); mask-image: var(--w-g-restore); }
+	& .w2k-capbtn:enabled:active { box-shadow: var(--w-pressed); }
+	& .w2k-capbtn:enabled:active::before { translate: 1px 1px; }
+	& .w2k-capbtn:focus-visible { outline: none; }
+	/* Greyed: GrayText over a Hilight copy 1 px down and right. */
+	& .w2k-capbtn:disabled { cursor: default; color: var(--w-gray); }
+	& .w2k-capbtn:disabled::after {
+		content: ""; position: absolute; inset: 1px -1px -1px 1px; z-index: -1; background-color: var(--w-hilight);
+		-webkit-mask: no-repeat 0 0 / 16px 14px; mask: no-repeat 0 0 / 16px 14px;
+	}
+	& .w2k-capbtn[data-kind="close"]:disabled::after { -webkit-mask-image: var(--w-g-close); mask-image: var(--w-g-close); }
+	& .w2k-capbtn[data-kind="max"]:disabled::after { -webkit-mask-image: var(--w-g-max); mask-image: var(--w-g-max); }
+	& .w2k-capbtn:disabled { isolation: isolate; }
+	@media (pointer: coarse) {
+		& .w2k-capbtn::after { content: ""; position: absolute; inset: -6px -2px; }
+	}
+	/* The terminal's body: a sunken edge around the classic prompt's black, opaque (the page's
+	   see-through terminal and its terminal colours, Settings, are not part of this look). */
+	& .wm-body[data-app="terminal"] { box-shadow: var(--w-sunken); padding: 6px 4px 4px 10px; }
+	& #app:not(.compact) .wm-win:not([data-max]):has(> .wm-body[data-app="terminal"]) { background: var(--w-face); }
+	/* (Its selector outranks style.css's terminal colour and see-through rules, whatever their attributes.) */
+	&:is([data-term-theme], :not([data-term-theme])) #app:is(.compact, :not(.compact)) .wm-win:is([data-max], :not([data-max])) > .wm-body[data-app="terminal"]:is([data-app], :not([data-app])) {
+		background: #000; -webkit-backdrop-filter: none; backdrop-filter: none;
+	}
+	& #app:not(.compact) .wm-win:not([data-max]) > .wm-body[data-app="terminal"] .wterm { background: var(--term-app-bg, var(--term-bg)); }
+	/* The compact strip (Window.tsx's own, kept on phones). */
+	& .wm-strip { background: var(--w-face); border-bottom: 0; box-shadow: inset 0 -1px var(--w-shadow); }
+	& .wm-strip .tabs .font-mono { font-family: var(--font-sans); font-size: 12px; }
+	& .wm-strip .tabs > [data-active] { background: var(--w-hl); color: var(--w-hl-text); }
+}
+
+/* The Terminal windows' tabs as a property sheet's (Caption.tsx .w2k-sheet; Tabs.tsx): raised tabs on the
+   face, the selected one 2 px taller and wider, joined to the page under it (it covers the page's top edge). */
+:root[data-desktop="win2k"] {
+	& .w2k-sheet {
+		position: relative; display: flex; flex: none; align-items: stretch; height: 22px; padding: 0 2px; background: var(--w-face);
+		box-shadow: inset 0 -1px var(--w-hilight); color: var(--w-text); font: 400 11px/1 var(--font-sans);
+		touch-action: none; user-select: none; -webkit-user-select: none; cursor: default;
+	}
+	& .w2k-sheet:not(:has(.tab + .tab)) .tab[data-active] { --w-solo: 1; }
+	/* The page's top edge, under the tabs (the selected one covers it). */
+	& .w2k-sheet .tabs { align-items: flex-end; gap: 0; padding: 0 2px; overflow-y: hidden; background: linear-gradient(var(--w-hilight), var(--w-hilight)) 0 100% / 100% 1px no-repeat; }
+	& .w2k-sheet .tab {
+		position: relative; flex: 0 1 auto; max-width: 160px; height: 18px; margin: 0 0 1px; padding: 0; border-radius: 0;
+		background: var(--w-face); color: var(--w-text); opacity: 1; transition: none;
+		box-shadow: inset 1px 0 var(--w-hilight), inset 0 1px var(--w-hilight), inset -1px 0 var(--w-dk), inset -2px 0 var(--w-shadow);
+		clip-path: polygon(0 2px, 2px 0, calc(100% - 2px) 0, 100% 2px, 100% 100%, 0 100%);
+	}
+	/* The rounded-off corners' pixels: Hilight at the left, Shadow / DkShadow at the right. */
+	& .w2k-sheet .tab::before, & .w2k-sheet .tab::after { content: ""; position: absolute; top: 1px; width: 1px; height: 1px; pointer-events: none; }
+	& .w2k-sheet .tab::before { left: 1px; background: var(--w-hilight); }
+	& .w2k-sheet .tab::after { right: 1px; background: var(--w-dk); }
+	& .w2k-sheet .tab:hover { background: var(--w-face); color: var(--w-text); }
+	& .w2k-sheet .tab[data-active] { z-index: 1; height: 22px; margin: 0 -2px; padding: 0 2px; background: var(--w-face); color: var(--w-text); }
+	& .w2k-sheet .tab[data-state="busy"] { opacity: 1; }
+	& .w2k-sheet .tab[data-state="busy"] .tab-label { color: var(--w-gray); }
+	& .w2k-sheet .tab[data-state="error"] { color: var(--color-err) !important; }
+	& .w2k-sheet [role="tab"] { gap: 4px; padding: 0 6px; font: 400 11px/1 var(--font-sans); color: inherit; }
+	& .w2k-sheet .tab[data-closable] [role="tab"] { padding-right: 2px; }
+	& .w2k-sheet .tab[data-active] [role="tab"] { padding-bottom: 3px; }
+	& .w2k-sheet [role="tab"]:focus-visible { outline: none; }
+	& .w2k-sheet [role="tab"]:focus-visible .tab-label > span { outline: 1px dotted var(--w-text); outline-offset: 0; }
+	& .w2k-sheet .tab-close { width: 13px; height: 11px; margin: 0 4px 0 0; padding: 0; background: none; color: var(--w-text); }
+	& .w2k-sheet .tab[data-active] .tab-close { margin-bottom: 3px; }
+	& .w2k-sheet .tab-close:hover { background: none; box-shadow: var(--w-thin-out); color: var(--w-text); }
+	& .w2k-sheet .tab-close:active { box-shadow: var(--w-thin-in); }
+	& .w2k-tabx { display: block; width: 7px; height: 5px; margin: auto; background-color: currentColor; -webkit-mask: var(--w-g-x) no-repeat; mask: var(--w-g-x) no-repeat; }
+	/* New: a small push button after the tabs. */
+	& .w2k-sheet .tab-new {
+		align-self: center; width: 18px; height: 16px; margin: 0 0 0 4px; padding: 0; background: var(--w-face); color: var(--w-text);
+		box-shadow: var(--w-raised); opacity: 1;
+	}
+	& .w2k-sheet .tab-new:hover { background: var(--w-face); color: var(--w-text); }
+	& .w2k-sheet .tab-new:not([data-off]):active { box-shadow: var(--w-pressed); }
+	& .w2k-sheet .tab-new:not([data-off]):active .w2k-tabplus { translate: 1px 1px; }
+	& .w2k-sheet .tab-new[data-off] { opacity: 1; color: var(--w-gray); background: var(--w-face); }
+	& .w2k-sheet .tab-new[data-off] .w2k-tabplus { filter: drop-shadow(1px 1px 0 var(--w-hilight)); }
+	& .w2k-tabplus { display: block; width: 8px; height: 8px; margin: auto; background-color: currentColor; -webkit-mask: var(--w-g-plus) no-repeat; mask: var(--w-g-plus) no-repeat; }
+	@media (pointer: coarse) {
+		& .w2k-sheet { height: 34px; }
+		& .w2k-sheet .tab { height: 30px; }
+		& .w2k-sheet .tab[data-active] { height: 34px; }
+		& .w2k-sheet .tab-close { width: 24px; height: 22px; }
+		& .w2k-sheet .tab-new { width: 30px; height: 26px; }
+	}
+}
+
+/* The terminals: the classic prompt's colours, white-grey on black, whatever the page's terminal
+   colours (data-term-theme); the ANSI colours are the page's dark set, legible on black. */
+:root[data-desktop="win2k"]:is([data-term-theme], :not([data-term-theme])) #workspace .wterm {
+	color-scheme: dark;
+	--term-fg: #c0c0c0; --term-bg: #000; --term-cursor: #c0c0c0;
+	--term-selection-bg: rgb(192 192 192 / 35%);
+	--term-color-0: #333333; --term-color-1: #ff6166; --term-color-2: #45d483; --term-color-3: #f5a524;
+	--term-color-4: #52a8ff; --term-color-5: #c472fb; --term-color-6: #0ac7b4; --term-color-7: #d4d4d4;
+	--term-color-8: #737373; --term-color-9: #ff8589; --term-color-10: #7ee2a8; --term-color-11: #ffc96b;
+	--term-color-12: #8ec5ff; --term-color-13: #d9a6fd; --term-color-14: #5fe0d0; --term-color-15: #ffffff;
+}
+
+/* A control's key while the prefix is armed (KeyHint.tsx): a small key cap in the Info colours. */
+:root[data-desktop="win2k"] kbd.bg-warn {
+	border: 1px solid var(--w-frame-line); border-radius: 0; background: var(--w-info); color: var(--w-info-text);
+	font: 700 10px/1 var(--font-sans);
+}
+
+/* ---- the taskbar (Taskbar.tsx: #dock) --------------------------------------------- */
+:root[data-desktop="win2k"] {
+	& #dock.w2k-taskbar {
+		position: relative; z-index: 3; display: block; flex: none; height: calc(28px + var(--sb)); padding: 0 var(--sr) var(--sb) var(--sl);
+		background: var(--w-face); box-shadow: inset 0 1px var(--w-light), inset 0 2px var(--w-hilight);
+		color: var(--w-text); font: 400 11px/1 var(--font-sans); user-select: none; -webkit-user-select: none; translate: none;
+	}
+	& #dock.w2k-taskbar > .wp-credit { right: 8px; bottom: calc(100% + 6px); max-width: 30%; }
+	& #dock.w2k-taskbar :focus-visible { outline-offset: -4px; }
+	& .w2k-bar { display: flex; align-items: center; gap: 0; height: 28px; padding: 4px 2px 2px; }
+	/* Start: a push button with the page's mark and its word in bold. */
+	& .w2k-start {
+		position: relative; display: inline-flex; flex: none; align-items: center; gap: 3px; height: 22px; padding: 0 5px 0 3px;
+		background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-text); font: 700 11px/1 var(--font-sans);
+	}
+	& .w2k-start > b { font-weight: 700; }
+	& .w2k-start[aria-pressed="true"], & .w2k-start:active { box-shadow: var(--w-pressed); padding: 1px 4px 0 4px; }
+	& .w2k-start[data-off] { color: var(--w-gray); text-shadow: var(--w-emboss); }
+	& .w2k-start[data-off] .w2k-glyph { opacity: .55; }
+	/* A grip: an etched separator, then the raised handle. */
+	& .w2k-grip {
+		flex: none; width: 7px; height: 22px; margin: 0 2px 0 4px;
+		background:
+			linear-gradient(var(--w-shadow), var(--w-shadow)) 0 0 / 1px 100% no-repeat,
+			linear-gradient(var(--w-hilight), var(--w-hilight)) 1px 0 / 1px 100% no-repeat,
+			linear-gradient(var(--w-hilight), var(--w-hilight)) 4px 1px / 1px 20px no-repeat,
+			linear-gradient(var(--w-hilight), var(--w-hilight)) 4px 1px / 3px 1px no-repeat,
+			linear-gradient(var(--w-shadow), var(--w-shadow)) 6px 1px / 1px 20px no-repeat,
+			linear-gradient(var(--w-shadow), var(--w-shadow)) 4px 20px / 3px 1px no-repeat;
+	}
+	/* Quick Launch: flat 22 px buttons that rise under the pointer. */
+	& .w2k-quick { display: flex; flex: none; align-items: center; gap: 0; min-width: 0; }
+	& .w2k-ql { position: relative; display: grid; flex: none; place-items: center; width: 23px; height: 22px; padding: 0; background: none; color: var(--w-text); }
+	& .w2k-ql:hover, & .w2k-ql[aria-expanded="true"] { box-shadow: var(--w-thin-out); }
+	& .w2k-ql:active, & .w2k-ql[aria-pressed="true"] { box-shadow: var(--w-thin-in); }
+	& .w2k-ql:active > *, & .w2k-ql[aria-pressed="true"] > * { translate: 1px 1px; }
+	& .w2k-ql[data-off] > :not(kbd) { opacity: .5; filter: grayscale(1); }
+	/* The task buttons: 160 px, narrower as they fill the bar. */
+	& .w2k-tasks { display: flex; flex: 1 1 auto; align-items: center; gap: 3px; min-width: 0; margin: 0 2px; overflow: hidden; }
+	& .w2k-task {
+		position: relative; display: flex; flex: 0 1 160px; align-items: center; gap: 3px; min-width: 26px; height: 22px; padding: 0 4px 0 4px;
+		overflow: hidden; background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-text); font: 400 11px/1 var(--font-sans); text-align: left;
+	}
+	& .w2k-task:active { box-shadow: var(--w-pressed); }
+	/* The focused window's: pressed in, a dithered face, its name in bold. */
+	& .w2k-task[aria-pressed="true"] { padding: 1px 3px 0 5px; background: var(--w-dither) 0 0 / 2px 2px repeat; box-shadow: var(--w-pressed); font-weight: 700; }
+	/* A window that ended or failed: the highlight colour (a flashing task). */
+	& .w2k-task[data-flash] { background: var(--w-hl); color: var(--w-hl-text); }
+	& .w2k-task[data-busy] { cursor: progress; }
+	& .w2k-task-icon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; }
+	& .w2k-task-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	/* An install's progress: the highlight's blocks along the button's bottom. */
+	& .w2k-task-progress {
+		position: absolute; left: 3px; bottom: 3px; height: 3px; max-width: calc(100% - 6px);
+		background: repeating-linear-gradient(to right, var(--w-hl) 0 5px, transparent 5px 7px); transition: width .3s steps(8);
+	}
+	& .w2k-task-progress[data-failed] { background: repeating-linear-gradient(to right, var(--color-err) 0 5px, transparent 5px 7px); }
+	& .w2k-task-progress[data-indeterminate] { width: 40% !important; animation: inst-slide 1.6s steps(16) infinite; }
+	& .w2k-task :is(.w2k-appicon) { flex: none; }
+}
+
+/* The notification area (Tray.tsx): sunken, 16 px icons, the clock at its end. */
+:root[data-desktop="win2k"] {
+	& .w2k-tray { display: flex; flex: none; align-items: center; gap: 1px; height: 22px; margin-left: 2px; padding: 0 2px 0 3px; box-shadow: var(--w-thin-in); }
+	& .w2k-tray .tb-btn {
+		position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 2px;
+		min-width: 18px; height: 20px; padding: 0 1px; border-radius: 0; background: none; color: var(--w-text);
+		font: 400 11px/1 var(--font-sans); text-shadow: none; transition: none;
+	}
+	& .w2k-tray .tb-btn:hover, & .w2k-tray .tb-btn[aria-expanded="true"], & .w2k-tray .tb-btn[aria-pressed="true"], & .w2k-tray .tb-btn:active { background: none; }
+	& .w2k-tray .tb-btn > svg { width: 16px; height: 16px; filter: none; }
+	& .w2k-tray .tb-btn > svg[stroke] { stroke-width: 2; }
+	& .w2k-tray .tb-btn > .tb-bars { width: auto; height: 14px; }
+	& .w2k-tray .tb-btn.tb-off { color: var(--w-gray); }
+	& .w2k-tray .tb-track { fill: var(--w-shadow); }
+	& .w2k-tray .tb-btn[data-tone="warn"] { color: var(--color-warn); }
+	& .w2k-tray .tb-btn[data-tone="err"], & .w2k-tray .w2k-tray-err { color: var(--color-err); }
+	& .w2k-tray-count { font-variant-numeric: tabular-nums; }
+	& #app[data-state="halted"] .w2k-tray [data-applet] { color: var(--w-gray); }
+	/* The machine: its screen's light in the state's colour. */
+	& .w2k-tray-cc { --w-led: #00c000; }
+	& #app[data-state="booting"] .w2k-tray-cc, & #app[data-state="starting"] .w2k-tray-cc { --w-led: #e0c000; }
+	& #app[data-state="halted"] .w2k-tray-cc { --w-led: #606060; }
+	& #app[data-state="error"] .w2k-tray-cc { --w-led: #e00000; }
+	& .w2k-clock { flex: none; padding: 0 5px 0 6px; color: var(--w-text); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+	/* The boot indicator, the tray's first item until the boot is over (BootIndicator.tsx). */
+	& .w2k-tray .tb-boot { height: 20px; min-width: 0; max-width: 240px; }
+	& .w2k-tray .tb-boot-btn { gap: 4px; max-width: 100%; padding: 0 3px; justify-content: flex-start; }
+	& .w2k-tray .tb-boot-ring { width: 14px; height: 14px; }
+	& .w2k-tray .tb-boot-msg { color: var(--w-text); }
+	& .w2k-tray .tb-boot-detail { color: var(--w-gray); }
+	& .w2k-tray .tb-boot[data-error] .tb-boot-btn { color: var(--color-err); }
+	& .w2k-tray .tb-boot-arc { animation: none; }
+}
+
+/* The classic tooltip (tip.ts): the Info colours, a 1 px black edge. */
+:root[data-desktop="win2k"] #w2k-tip {
+	position: fixed; z-index: var(--z-menu); display: none; flex-direction: column; max-width: 320px; padding: 2px 4px 3px;
+	border: 1px solid var(--w-frame-line); background: var(--w-info); color: var(--w-info-text); font: 400 11px/1.3 var(--font-sans);
+	pointer-events: none; white-space: pre-line;
+}
+:root[data-desktop="win2k"] #w2k-tip[data-show] { display: flex; }
+
+/* ---- menus (Menu.tsx) and the bar's popovers (ControlCenter.tsx, applets) ------------ */
+:root[data-desktop="win2k"] {
+	& .popover { border: 0; background: var(--w-face); box-shadow: var(--w-frame); }
+	& [role="menu"].popover {
+		min-width: 150px; max-width: 320px; padding: 3px; background: var(--w-face); color: var(--w-text);
+		font: 400 11px/1 var(--font-sans); animation: none;
+	}
+	/* Classic menus have no title (the menu keeps its label). */
+	& [role="menu"].popover > div[aria-hidden="true"]:first-child { display: none; }
+	& [role="menu"] > [role="separator"] { height: 2px; margin: 3px 1px; border: 0; box-shadow: var(--w-etched); }
+	& [role="menu"].popover > button[role="menuitem"] {
+		gap: 4px; min-height: 18px; padding: 2px 14px 2px 2px; color: var(--w-text); background: none; opacity: 1; font: inherit;
+	}
+	& [role="menu"].popover > button[role="menuitem"]:enabled:is(:hover, :focus-visible) { background: var(--w-hl); color: var(--w-hl-text); outline: none; }
+	& [role="menu"].popover > button[role="menuitem"]:disabled { color: var(--w-gray); text-shadow: var(--w-emboss); opacity: 1; }
+	& [role="menu"].popover > button[role="menuitem"] > span:first-child { width: 16px; }
+	& [role="menu"].popover > button[role="menuitem"] > span:last-child:not(:first-child):not(.truncate) { padding-left: 20px; color: inherit; font-size: 11px; }
+	@media (pointer: coarse) { & [role="menu"].popover > button[role="menuitem"] { min-height: 36px; } }
+
+	/* The bar's popovers: a raised panel; their rows highlighted as a menu's. */
+	& [data-tb-pop] { padding: 2px; background: var(--w-face); color: var(--w-text); font-family: var(--font-sans); font-size: 11px; animation: none; }
+	& [data-tb-pop] [role="separator"] { border: 0; height: 2px; box-shadow: var(--w-etched); }
+	& [data-tb-pop] .text-muted { color: var(--w-text); }
+	/* An applet's heading: a small caption (the bar's popovers are its windows). */
+	& [data-tb-pop][id$="-panel"] > div:first-child {
+		margin: 1px 1px 4px; padding-block: 3px; background: linear-gradient(to right, var(--w-cap1), var(--w-cap2)); color: var(--w-cap-text); font-weight: 700;
+	}
+	& [data-tb-pop][id$="-panel"] > div:first-child * { color: inherit; }
+	& [data-tb-pop][id$="-panel"] > div:first-child + [role="separator"] { display: none; }
+	& [data-tb-pop] > button:not(.btn), & #tb-cc > button:not(.btn) { color: var(--w-text); }
+	& [data-tb-pop] > button:not(.btn):enabled:is(:hover, :focus-visible), & #tb-cc > button:not(.btn):enabled:is(:hover, :focus-visible) { background: var(--w-hl); color: var(--w-hl-text); outline: none; }
+	& [data-tb-pop] > button:not(.btn):enabled:is(:hover, :focus-visible) * { color: inherit; }
+	/* The Control Center's state row: its caption. */
+	& #tb-cc > div:first-child { margin: 1px 1px 4px; background: linear-gradient(to right, var(--w-cap1), var(--w-cap2)); color: var(--w-cap-text); }
+	& #tb-cc > div:first-child :is(.text-fg, .text-faint, p) { color: inherit; }
+	& #tb-cc > div:first-child button { color: var(--w-cap-text); }
+	/* Its round quick toggles: small push buttons (pressed in while on). */
+	& [data-tb-pop] [role="group"] > button.rounded-full { border-radius: 0; background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-text); }
+	& [data-tb-pop] [role="group"] > button.rounded-full:is([aria-pressed="true"], [aria-checked="true"]) { box-shadow: var(--w-pressed); background: var(--w-dither) 0 0 / 2px 2px; }
+	/* Switches (an applet's on and off) as a check box with its state in it. */
+	& [data-tb-pop] [role="switch"] { border-radius: 0; }
+	/* A pinned group's stack (DockStack.tsx, compact mode): a raised panel. */
+	& .dock-stack-panel { border: 0; background: var(--w-face); box-shadow: var(--w-frame); color: var(--w-text); animation: none; }
+	& .dock-stack-notch { display: none; }
+}
+
+/* ---- the Start menu (StartMenu.tsx) ------------------------------------------------- */
+:root[data-desktop="win2k"] {
+	& .w2k-startmenu { position: fixed; inset: 0; z-index: var(--z-launcher); pointer-events: none; outline: none; color: var(--w-text); font: 400 11px/1 var(--font-sans); }
+	& .w2k-sm-panel { position: fixed; display: flex; padding: 3px; background: var(--w-face); box-shadow: var(--w-frame); pointer-events: auto; user-select: none; -webkit-user-select: none; }
+	& .w2k-sm-sub { max-height: calc(100dvh - 28px); }
+	& .w2k-sm-items { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; overflow-y: auto; scrollbar-width: none; }
+	& .w2k-sm-main .w2k-sm-items { min-width: 158px; }
+	& .w2k-sm-sub .w2k-sm-items { min-width: 140px; max-width: 320px; }
+	/* The banner: the page's name, bottom to top, on a dark gradient. */
+	& .w2k-banner {
+		display: flex; flex: none; align-items: flex-end; width: 22px; padding: 0 0 5px; overflow: hidden;
+		background: linear-gradient(to top, var(--w-cap1), #000814); color: #fff;
+	}
+	& .w2k-banner > span { writing-mode: vertical-rl; rotate: 180deg; white-space: nowrap; font: 400 11px/22px var(--font-sans); color: #a6caf0; letter-spacing: .3px; }
+	& .w2k-banner > span > b { font: 700 17px/22px var(--font-sans); color: #fff; letter-spacing: 0; margin-top: 4px; }
+	& .w2k-sm-item {
+		display: flex; flex: none; align-items: center; gap: 4px; width: 100%; height: 22px; padding: 0 6px 0 3px;
+		background: none; color: var(--w-text); font: inherit; text-align: left; white-space: nowrap; cursor: default;
+	}
+	& .w2k-sm-big { height: 34px; gap: 9px; padding: 0 8px 0 4px; }
+	& .w2k-sm-icon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; }
+	& .w2k-sm-big .w2k-sm-icon { width: 32px; height: 32px; }
+	& .w2k-sm-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+	& .w2k-sm-note { color: var(--w-gray); }
+	& .w2k-sm-arrow { flex: none; width: 4px; height: 7px; margin-left: 14px; background-color: currentColor; -webkit-mask: var(--w-g-arrow) no-repeat; mask: var(--w-g-arrow) no-repeat; }
+	& .w2k-sm-item[data-sel] { background: var(--w-hl); color: var(--w-hl-text); }
+	& .w2k-sm-item[data-sel] .w2k-sm-note { color: inherit; }
+	& .w2k-sm-item[aria-disabled="true"] { color: var(--w-gray); text-shadow: var(--w-emboss); }
+	& .w2k-sm-item[aria-disabled="true"] .w2k-sm-icon { filter: grayscale(1); opacity: .6; }
+	& .w2k-sm-item[aria-disabled="true"][data-sel] { color: var(--w-gray); text-shadow: none; }
+	& .w2k-sm-empty { padding-left: 23px; color: var(--w-gray); text-shadow: var(--w-emboss); }
+	& .w2k-sm-item:focus-visible { outline: none; }
+	& .w2k-sep { flex: none; height: 2px; margin: 3px 1px; box-shadow: var(--w-etched); }
+	& .w2k-sm-main .w2k-sep { margin: 2px 1px 3px; }
+	& .w2k-sm-search { display: flex; flex-direction: column; gap: 3px; padding: 3px 3px 5px; cursor: default; }
+	& .w2k-field {
+		height: 21px; padding: 0 4px; border: 0; background: var(--w-window); color: var(--w-window-text); box-shadow: var(--w-sunken);
+		font: 400 11px/1 var(--font-sans); outline: none;
+	}
+	& .w2k-field::-webkit-search-cancel-button { display: none; }
+	@media (pointer: coarse) {
+		& .w2k-sm-item { height: 36px; }
+		& .w2k-sm-big { height: 44px; }
+	}
+}
+
+/* ---- the desktop's icons (DesktopIcons.tsx) ------------------------------------------ */
+:root[data-desktop="win2k"] {
+	& .w2k-desk { position: absolute; top: 6px; left: 2px; z-index: 1; display: flex; flex-direction: column; gap: 6px; }
+	& .w2k-desk-icon { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 75px; padding: 2px 0; background: none; color: #fff; font: 400 11px/1.2 var(--font-sans); cursor: default; }
+	& .w2k-desk-img { display: grid; place-items: center; width: 32px; height: 32px; }
+	& .w2k-desk-label { max-width: 100%; padding: 0 2px 1px; overflow: hidden; text-align: center; text-overflow: ellipsis; text-shadow: 1px 1px 0 rgb(0 0 0 / 70%); }
+	& .w2k-desk-icon[aria-selected="true"] .w2k-desk-label { background: var(--w-hl); color: var(--w-hl-text); text-shadow: none; }
+	& .w2k-desk-icon[aria-selected="true"] .w2k-desk-img { filter: brightness(.7) sepia(1) hue-rotate(185deg) saturate(3); }
+	& .w2k-desk-icon:focus-visible { outline: none; }
+	& .w2k-desk-icon:focus-visible .w2k-desk-label { outline: 1px dotted #fff; outline-offset: 0; }
+}
+
+/* ---- the page's controls --------------------------------------------------------------
+   Push buttons: raised, pressed in when pushed, a dotted focus rectangle inside;
+   the default one in a 1 px black frame. Fields and lists: sunken, the Window
+   colour. */
+:root[data-desktop="win2k"] {
+	& .btn {
+		height: 23px; min-width: 0; gap: 4px; padding: 0 10px; border: 0; border-radius: 0; background: var(--w-face); color: var(--w-text);
+		box-shadow: var(--w-raised); font: 400 11px/1 var(--font-sans); transition: none;
+	}
+	& .btn:hover { background: var(--w-face); }
+	& .btn:enabled:active:not([aria-disabled="true"]) { box-shadow: var(--w-pressed); padding: 1px 9px 0 11px; background: var(--w-face); }
+	& .btn:focus-visible { outline: 1px dotted var(--w-text); outline-offset: -4px; }
+	& :is(.btn-primary, .btn-danger) { background: var(--w-face); color: var(--w-text); box-shadow: var(--w-default); }
+	& :is(.btn-primary, .btn-danger):is(:hover, :active) { background: var(--w-face); }
+	& :is(.btn-primary, .btn-danger):enabled:active:not([aria-disabled="true"]) { box-shadow: var(--w-default-pressed); }
+	& .btn:is(:disabled, [aria-disabled="true"]) { opacity: 1; color: var(--w-gray); text-shadow: var(--w-emboss); }
+	& .btn:is(:disabled, [aria-disabled="true"]) svg { filter: drop-shadow(1px 1px 0 var(--w-hilight)); }
+	& .btn-sm { height: 21px; padding: 0 7px; font-size: 11px; }
+	& .btn-sm:enabled:active:not([aria-disabled="true"]) { padding: 1px 6px 0 8px; }
+	& .btn-alert { height: 23px; min-width: 75px; }
+	@media (pointer: coarse) {
+		& .btn, & .btn-alert { height: 34px; }
+	}
+	/* Fields: sunken, the Window colour; their text in the sans face. */
+	& .field {
+		border: 0; border-radius: 0; background-color: var(--w-window); color: var(--w-window-text); box-shadow: var(--w-sunken);
+		font-family: var(--font-sans); font-size: 11px; transition: none;
+	}
+	& .field:hover { border: 0; }
+	& .field:focus-visible { border: 0; outline: none; box-shadow: var(--w-sunken); }
+	& .field:disabled { background-color: var(--w-face); color: var(--w-gray); }
+	& :is(input, textarea).field { padding-inline: 4px; }
+	& textarea.field { padding-block: 3px; }
+	/* A drop-down list: its button at the right, inside the sunken edge. */
+	& select.field {
+		appearance: none; -webkit-appearance: none; padding: 0 22px 0 4px;
+		background: var(--w-combo) no-repeat right 2px center / 16px 17px, var(--w-window);
+	}
+	& select.field:disabled { background: var(--w-combo-off) no-repeat right 2px center / 16px 17px, var(--w-face); }
+	& select.field:focus-visible { background-color: var(--w-window); }
+	& select.field option { background: var(--w-window); color: var(--w-window-text); }
+	/* Check boxes (Options.tsx: a hidden input and its drawn box, "[x]"): 13 px, sunken, the Window colour, a 7 px check. */
+	& input[type="checkbox"].peer + span[aria-hidden="true"], & input[type="radio"].peer + span[aria-hidden="true"] {
+		display: inline-block; flex: none; width: 13px; height: 13px; overflow: hidden; color: transparent; font-size: 0; white-space: normal; vertical-align: -2px;
+	}
+	& input[type="checkbox"].peer + span[aria-hidden="true"] { background: var(--w-window); box-shadow: var(--w-sunken); }
+	& input[type="checkbox"].peer:checked + span[aria-hidden="true"] { background: var(--w-check) no-repeat 3px 3px / 7px 7px, var(--w-window); }
+	& input[type="checkbox"].peer:disabled + span[aria-hidden="true"] { background-color: var(--w-face); }
+	& input[type="checkbox"].peer:disabled:checked + span[aria-hidden="true"] { background: var(--w-check-off) no-repeat 3px 3px / 7px 7px, var(--w-face); }
+	/* Radio buttons: 12 px, round in the bevel's colours, a 4 px dot. */
+	& input[type="radio"].peer + span[aria-hidden="true"] { width: 12px; height: 12px; background: var(--w-radio) no-repeat 0 0 / 12px 12px; }
+	& input[type="radio"].peer:checked + span[aria-hidden="true"] { background: var(--w-radio-dot) no-repeat 0 0 / 12px 12px, var(--w-radio) no-repeat 0 0 / 12px 12px; }
+	& input[type="radio"].peer:disabled + span[aria-hidden="true"] { background: var(--w-radio-off) no-repeat 0 0 / 12px 12px; }
+	& input[type="radio"].peer:disabled:checked + span[aria-hidden="true"] { background: var(--w-radio-dot-off) no-repeat 0 0 / 12px 12px, var(--w-radio-off) no-repeat 0 0 / 12px 12px; }
+	& input.peer:focus-visible + span[aria-hidden="true"] { outline: none; }
+	& input.peer:focus-visible + span[aria-hidden="true"] + span { outline: 1px dotted var(--w-text); outline-offset: 0; }
+	/* Visible native ones (not the drawn kind), the same. */
+	& input[type="checkbox"]:not(.peer, .sr-only) {
+		appearance: none; -webkit-appearance: none; flex: none; width: 13px; height: 13px; margin: 0; background: var(--w-window); box-shadow: var(--w-sunken);
+	}
+	& input[type="checkbox"]:not(.peer, .sr-only):checked { background: var(--w-check) no-repeat 3px 3px / 7px 7px, var(--w-window); }
+	& input[type="radio"]:not(.peer, .sr-only) { appearance: none; -webkit-appearance: none; flex: none; width: 12px; height: 12px; margin: 0; background: var(--w-radio) no-repeat 0 0 / 12px 12px; }
+	& input[type="radio"]:not(.peer, .sr-only):checked { background: var(--w-radio-dot) no-repeat 0 0 / 12px 12px, var(--w-radio) no-repeat 0 0 / 12px 12px; }
+	/* A trackbar: a sunken 4 px channel, a raised 11 x 21 thumb. */
+	& .slider { height: 22px; }
+	& .slider::-webkit-slider-runnable-track { height: 4px; background: var(--w-face); box-shadow: var(--w-sunken); }
+	& .slider::-moz-range-track { height: 4px; background: var(--w-face); box-shadow: var(--w-sunken); }
+	& .slider::-webkit-slider-thumb { width: 11px; height: 21px; margin-top: -9px; border: 0; border-radius: 0; background: var(--w-face); box-shadow: var(--w-raised); box-sizing: border-box; }
+	& .slider::-moz-range-thumb { width: 11px; height: 21px; border: 0; border-radius: 0; background: var(--w-face); box-shadow: var(--w-raised); box-sizing: border-box; }
+	& .slider:hover::-webkit-slider-thumb { background: var(--w-face); }
+	& .slider:hover::-moz-range-thumb { background: var(--w-face); }
+	& .slider:focus-visible { outline: 1px dotted var(--w-text); outline-offset: 0; }
+	& .slider:focus-visible::-webkit-slider-thumb { box-shadow: var(--w-raised); }
+	& .slider:focus-visible::-moz-range-thumb { box-shadow: var(--w-raised); }
+	/* Links: the scheme's link colour, underlined. */
+	& .kw-app a, & .alert a { color: var(--w-link); }
+}
+
+/* Scroll bars: 16 px, a dithered track, raised arrow buttons and thumb. Elements that set
+   scrollbar-color (which turns these off in Chromium) are put back to auto; scrollbar-width is
+   left alone (where it is none, the strip hides its bar). Firefox: its own bar in these colours. */
+:root[data-desktop="win2k"] {
+	& :where(*) { scrollbar-color: auto; }
+	& #workspace .wterm { scrollbar-width: auto; scrollbar-color: auto; }
+	& ::-webkit-scrollbar { width: 16px; height: 16px; background: var(--w-dither) 0 0 / 2px 2px; }
+	& ::-webkit-scrollbar-thumb { background: var(--w-face); box-shadow: var(--w-frame); }
+	& ::-webkit-scrollbar-corner { background: var(--w-face); }
+	& ::-webkit-scrollbar-track { background: var(--w-dither) 0 0 / 2px 2px; }
+	/* One arrow button at each end (a button shows once it has a size). */
+	& ::-webkit-scrollbar-button { width: 0; height: 0; background: no-repeat 0 0 / 16px 16px; }
+	& ::-webkit-scrollbar-button:vertical:start:decrement { display: block; width: 16px; height: 16px; background-image: var(--w-sb-up); }
+	& ::-webkit-scrollbar-button:vertical:end:increment { display: block; width: 16px; height: 16px; background-image: var(--w-sb-down); }
+	& ::-webkit-scrollbar-button:horizontal:start:decrement { display: block; width: 16px; height: 16px; background-image: var(--w-sb-left); }
+	& ::-webkit-scrollbar-button:horizontal:end:increment { display: block; width: 16px; height: 16px; background-image: var(--w-sb-right); }
+	& ::-webkit-scrollbar-button:vertical:start:decrement:active { background-image: var(--w-sb-up-in); }
+	& ::-webkit-scrollbar-button:vertical:end:increment:active { background-image: var(--w-sb-down-in); }
+	& ::-webkit-scrollbar-button:horizontal:start:decrement:active { background-image: var(--w-sb-left-in); }
+	& ::-webkit-scrollbar-button:horizontal:end:increment:active { background-image: var(--w-sb-right-in); }
+}
+@supports not selector(::-webkit-scrollbar) {
+	:root[data-desktop="win2k"] :where(*) { scrollbar-color: var(--w-face) var(--w-light); }
+}
+
+/* ---- message boxes (Dialog.tsx .alert): a caption with the title, the icon at the left of
+   the text, the buttons centred under it (the default one first). The page's mark with a
+   badge becomes a drawn classic icon: an error, a warning, a pause, or the mark itself. ---- */
+:root[data-desktop="win2k"] {
+	& .alert {
+		display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; width: min(380px, calc(100vw - 16px)); padding: 3px 3px 12px;
+		border: 0; border-radius: 0; background: var(--w-face); color: var(--w-text); box-shadow: var(--w-frame);
+		font: 400 11px/1.35 var(--font-sans); text-align: left; animation: none;
+	}
+	& dialog.alert:not([open]) { display: none; }
+	& .alert > * { grid-column: 1 / -1; margin-inline: 12px; }
+	& .alert-wide { width: min(420px, calc(100vw - 16px)); }
+	& .alert-sheet { width: min(500px, calc(100vw - 16px)); }
+	& dialog.alert::backdrop { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; }
+	& .alert > .alert-title {
+		grid-row: 1; margin: 0 0 12px; padding: 0 3px; height: 18px; overflow: hidden; background: linear-gradient(to right, var(--w-cap1), var(--w-cap2));
+		color: var(--w-cap-text); font: 700 11px/18px var(--font-sans); text-overflow: ellipsis; white-space: nowrap;
+	}
+	& .alert:not(:has(> .alert-title)) { padding-top: 12px; }
+	& .alert-msg { margin-top: 0; color: var(--w-text); font-size: 11px; line-height: 1.4; }
+	& .alert-hint { color: var(--color-faint); font-size: 11px; }
+	& .alert-detail { margin-top: 8px; border: 0; border-radius: 0; background: var(--w-window); color: var(--w-window-text); box-shadow: var(--w-sunken); padding: 4px 6px; }
+	& .alert-actions { flex-direction: row-reverse; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+	& .alert-actions > * { flex: 0 0 auto; }
+	/* The icon: column 1, beside everything up to the buttons. */
+	& .alert:has(> [aria-hidden="true"]:first-child) > [aria-hidden="true"]:first-child {
+		grid-column: 1; grid-row: 2 / span 6; align-self: start; width: 32px !important; height: 32px !important; margin: 0 0 0 12px;
+	}
+	& .alert:has(> [aria-hidden="true"]:first-child) > :not([aria-hidden="true"]:first-child, .alert-title, .alert-actions) { grid-column: 2; margin-left: 14px; }
+	& .alert > [aria-hidden="true"]:first-child > svg:first-child { width: 32px; height: 32px; }
+	& .alert > [aria-hidden="true"]:first-child:has(> svg + svg) > svg { display: none; }
+	& .alert > [aria-hidden="true"]:first-child:has(> svg + svg) { background: var(--w-mb-info) no-repeat 0 0 / 32px 32px; }
+	& .alert > [aria-hidden="true"]:first-child:has(path[fill="var(--color-warn)"]) { background-image: var(--w-mb-warn); }
+	& .alert > [aria-hidden="true"]:first-child:has(circle[fill="#e5484d"]) { background-image: var(--w-mb-error); }
+	& .alert > [aria-hidden="true"]:first-child:has(circle[fill="#3a3a3a"]) { background-image: var(--w-mb-pause); }
+	/* Run… (StartMenu.tsx): its icon, its field with the label at the left. */
+	& .w2k-run > form { display: contents; }
+	& .w2k-run-icon { display: grid; place-items: center; }
+	& .w2k-run-field { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+	& .w2k-run-field > input { flex: 1 1 auto; min-width: 0; height: 21px; }
+}
+
+/* The toast as a balloon over the notification area: the Info colours, a black edge, a tail down to the tray. */
+:root[data-desktop="win2k"] .toast {
+	top: auto; bottom: calc(var(--sb) + var(--dock-h) + 14px); right: max(8px, var(--sr)); gap: 8px; padding: 8px 10px;
+	border: 1px solid var(--w-frame-line); border-radius: 0; background: var(--w-info); color: var(--w-info-text); box-shadow: none;
+	font: 400 11px/1.35 var(--font-sans); translate: none; transition: opacity .1s;
+	&::before, &::after { content: ""; position: absolute; right: 28px; width: 0; height: 0; border-style: solid; }
+	&::before { bottom: -13px; border-width: 13px 0 0 13px; border-color: var(--w-frame-line) transparent transparent; }
+	&::after { bottom: -11px; right: 29px; border-width: 11px 0 0 11px; border-color: var(--w-info) transparent transparent; }
+	& .btn { height: 21px; }
+}
+:root[data-desktop="win2k"]:has(#app.compact) .toast { top: calc(var(--st) + var(--tb-space) + 8px); bottom: auto; &::before, &::after { display: none; } }
+
+/* ---- the system apps (AppShell.tsx, SplitView.tsx): a sunken list at the left, the page on the face ---- */
+:root[data-desktop="win2k"] {
+	& .kw-app { background: var(--w-face); }
+	& .kw-app [role="tabpanel"] { font-family: var(--font-sans); font-size: 11px; }
+	& .kw-app [role="tabpanel"] h2 { font: 700 13px/1.3 var(--font-sans); letter-spacing: 0; }
+	& .kw-app [role="tabpanel"] h3 { color: var(--w-text); font: 400 11px/1 var(--font-sans); }
+	& .kw-app [role="tabpanel"] h3 > span:last-child { height: 2px; border: 0; box-shadow: var(--w-etched); }
+	& .kw-app [role="tablist"].tabs { gap: 0; padding: 2px; border: 0; background: var(--w-window); box-shadow: var(--w-sunken); }
+	& .kw-app .split-view:not([data-collapsed]) [role="tablist"].tabs { margin: 6px 0 6px 6px; }
+	& .kw-app .tabs [role="tab"] {
+		height: 20px; gap: 6px; padding: 0 4px; border: 0; border-radius: 0; color: var(--w-window-text); font: 400 11px/1 var(--font-sans); transition: none;
+	}
+	& .kw-app .tabs [role="tab"]:hover { background: none; color: var(--w-window-text); }
+	& .kw-app .tabs [role="tab"][aria-selected="true"] { background: var(--w-hl); color: var(--w-hl-text); }
+	& .kw-app .tabs [role="tab"][aria-selected="true"] .text-err { color: inherit; }
+	& .kw-app .tabs [role="tab"]:focus-visible { outline: 1px dotted var(--w-text); outline-offset: -1px; }
+	& .kw-app .tabs [role="tab"][aria-selected="true"]:focus-visible { outline-color: var(--w-hl-text); }
+	@media (pointer: coarse) { & .kw-app .tabs [role="tab"] { height: 40px; } }
+	& .split-footer { border-top: 0; box-shadow: var(--w-etched); background: var(--w-face); }
+	/* Narrow (SplitView collapsed): a header with a push button for the list, which opens as a small
+	   window over the page (a caption with the app's name), at once; no dim. */
+	& .split-view { --split-w: min(85%, 16rem); --split-dur: 0s; --split-scrim: transparent; }
+	& .split-header { height: 30px; padding: 0 4px; gap: 6px; border-bottom: 0; background: var(--w-face); box-shadow: inset 0 -1px var(--w-shadow), inset 0 -2px var(--w-hilight); }
+	& .split-title { font: 700 11px/1.2 var(--font-sans); letter-spacing: 0; }
+	& .split-menu { width: 24px; min-width: 24px; height: 22px; border: 0; background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-text); }
+	& .split-menu:hover { background: var(--w-face); }
+	& .split-menu:active, & .split-menu[aria-expanded="true"] { box-shadow: var(--w-pressed); }
+	& .split-menu-dot { top: 3px; right: 3px; box-shadow: none; }
+	& .split-view[data-collapsed] > .split-main > .split-sidebar { padding: 3px; border: 0; background: var(--w-face); box-shadow: var(--w-frame); }
+	& .split-view:is([data-open], [data-dragging]) > .split-main > .split-sidebar { box-shadow: var(--w-frame); }
+	& .split-sidebar-head {
+		height: 18px; margin-bottom: 4px; padding: 0 3px; border: 0; background: linear-gradient(to right, var(--w-cap1), var(--w-cap2)); color: var(--w-cap-text);
+		font: 700 11px/18px var(--font-sans);
+	}
+	& .split-view[data-collapsed] .split-sidebar > .tabs { margin: 0; }
+	& .split-view[data-collapsed] .split-sidebar > .tabs > [role="tab"] { height: 22px; }
+	@media (pointer: coarse) {
+		& .split-header { height: 44px; }
+		& .split-menu { width: var(--hit); min-width: var(--hit); height: 36px; }
+		& .split-view[data-collapsed] .split-sidebar > .tabs > [role="tab"] { height: 40px; }
+	}
+}
+
+/* ---- the shortcuts HUD (KeysHud.tsx): a raised panel of raised keys ---------------------- */
+:root[data-desktop="win2k"] {
+	& .hud-panel { border: 0; border-radius: 0; background: var(--w-face); box-shadow: var(--w-frame); color: var(--w-text); font-family: var(--font-sans); }
+	& .hud-sheet { border-radius: 0; }
+	& .kc { border: 0; border-radius: 0; background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-gray); }
+	& .kc[data-lit] { border: 0; background: var(--w-face); color: var(--w-text); }
+	& .kc[data-lit="faint"] { background: var(--w-face); color: var(--color-faint); }
+	& .kc[data-held] { box-shadow: var(--w-pressed); color: var(--w-text); background: var(--w-dither) 0 0 / 2px 2px; }
+	& .kc-leg { font-family: var(--font-sans); }
+	& .kc[data-group]::after { border-radius: 0; }
+	& .hud-k { border: 0; border-radius: 0; background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-text); font: 700 10px/1 var(--font-sans); }
+	& .hud-item { border-radius: 0; }
+	& .hud-item:hover, & .hud-item:active { background: var(--w-hl); color: var(--w-hl-text); }
+	& .hud-item > kbd { border-radius: 0; background: var(--w-face); box-shadow: var(--w-raised); color: var(--w-text); }
+}
+
+/* ---- the snap preview: the classic drag rectangle, 4 px of an inverting checker ---- */
+:root[data-desktop="win2k"] .wm-snap {
+	padding: 4px; border: 0; border-radius: 0; box-shadow: none; transform: none; transition: none;
+	background: repeating-conic-gradient(#fff 0 25%, transparent 0 50%) 0 0 / 2px 2px;
+	mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+	mix-blend-mode: difference;
+}
+:root[data-desktop="win2k"] .wm-snap[data-zone="max"] { border-radius: 0; }
+
+/* ---- an app's icon (icons.tsx AppIcon): its colours on a square, or its bare glyph ---- */
+:root[data-desktop="win2k"] .w2k-appicon { display: inline-grid; flex: none; place-items: center; color: #fff; line-height: 1; font-weight: 700; }
+:root[data-desktop="win2k"] .w2k-appicon-bare { color: var(--w-text); }
+:root[data-desktop="win2k"] .wm-win[data-focused] .w2k-caption .w2k-appicon-bare { color: var(--w-cap-text); }
+:root[data-desktop="win2k"] .w2k-caption .w2k-appicon-bare { color: var(--w-icap-text); }
+:root[data-desktop="win2k"] :is(.w2k-sm-item[data-sel], [role="menuitem"]:is(:hover, :focus-visible)) .w2k-appicon-bare { color: inherit; }
+
+/* ---- compact mode: the page's top bar and Dock in the classic colours ------------------ */
+:root[data-desktop="win2k"] #app.compact {
+	& #topbar { background: var(--w-face); color: var(--w-text); text-shadow: none; font-family: var(--font-sans); box-shadow: inset 0 -1px var(--w-dk), inset 0 -2px var(--w-shadow); }
+	& #topbar .tb-btn { border-radius: 0; }
+	& #topbar .tb-btn:is(:hover, [aria-expanded="true"], [aria-pressed="true"]) { background: none; box-shadow: var(--w-thin-in); }
+	& .dock-pill::before { border: 0; background: var(--w-face); box-shadow: var(--w-raised); }
+	& .dock-face { border: 0; background: var(--w-face); box-shadow: var(--w-raised); }
+	& .dock-tile[aria-pressed="true"] .dock-face { background: var(--w-dither) 0 0 / 2px 2px; box-shadow: var(--w-pressed); }
+	& .dock-dot { background: var(--w-hl); }
+	& .wm-win { padding: 0; box-shadow: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root[data-desktop="win2k"] :is(.w2k-task-progress, .toast) { transition: none; animation: none; }
+}

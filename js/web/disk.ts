@@ -369,14 +369,16 @@ export async function resetHttpDisk(name: string): Promise<void> {
  * after the prefetch its distro header asks for (`prefetch` overrides it,
  * false turns it off; HttpBaseOptions.prefetch), which starts here;
  * nothing kept in IndexedDB, every range checked against the image first
- * seen (HttpBase strict). For a caller that needs the disk before
- * booting (snapshotDiskMismatch(); the distro is the snapshot's first disk);
+ * seen (HttpBase strict; `ignoreValidator`: by its size only). For a
+ * caller that needs the disk before booting (snapshotDiskMismatch(); the
+ * distro is the snapshot's first disk);
  * createKernel({ distro: url }) opens it the same way. The disk's `stats`
- * say what was fetched.
+ * say what was fetched. `sha256` (the image's, hex) is the stamp a snapshot
+ * records instead of the URL, size and ETag (distro.ts).
  */
-export async function openDistroDisk(url: string, { chunkSize, prefetch, log }: { chunkSize?: number; prefetch?: number | false; log?: (msg: string) => void } = {}): Promise<DistroDisk> {
+export async function openDistroDisk(url: string, { chunkSize, prefetch, ignoreValidator, log, sha256 }: { chunkSize?: number; prefetch?: number | false; ignoreValidator?: boolean; log?: (msg: string) => void; sha256?: string } = {}): Promise<DistroDisk> {
 	const abs = typeof location === "object" && location?.href ? new URL(url, location.href).href : url;
-	return DistroDisk.open(new BaseDisk(await HttpBase.open(abs, { chunkSize, prefetch, log, strict: true })), { name: abs, log });
+	return DistroDisk.open(new BaseDisk(await HttpBase.open(abs, { chunkSize, prefetch, ignoreValidator, log, strict: true })), { name: abs, log, sha256 });
 }
 
 

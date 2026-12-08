@@ -34,6 +34,7 @@
 // DHCP discover from the guest drops the last at once and is passed on.
 
 import type { NetTunnel, NetTunnelResolver } from "./net.ts";
+import { fold, sum16 } from "./net-checksum.ts";
 
 /** Tailscale's (and the default) tunnel MTU. */
 export const TUNNEL_MTU = 1280;
@@ -107,19 +108,6 @@ export interface NetTunnelStats {
 export const newTunnelStats = (): NetTunnelStats => ({ tx: 0, txBytes: 0, rx: 0, rxBytes: 0, noRoute: 0, fragNeeded: 0, segmented: 0, fragmented: 0, dropped: 0, mode: "rewrite", passed: 0, badSource: 0, dnsForwarded: 0, dnsFailed: 0 });
 
 // ---- checksums ----
-
-function sum16(b: Uint8Array, off: number, len: number, s = 0): number {
-	const end = off + len;
-	let i = off;
-	for (; i + 1 < end; i += 2) s += (b[i]! << 8) | b[i + 1]!;
-	if (i < end) s += b[i]! << 8;
-	return s;
-}
-
-function fold(s: number): number {
-	while (s > 0xffff) s = (s & 0xffff) + Math.floor(s / 65536);
-	return ~s & 0xffff;
-}
 
 const u16 = (b: Uint8Array, o: number) => (b[o]! << 8) | b[o + 1]!;
 const put16 = (b: Uint8Array, o: number, v: number) => { b[o] = v >> 8; b[o + 1] = v & 255; };

@@ -9,8 +9,9 @@
 #   sh /t/work-bench.sh prep        copy the inputs to /tmp/wb, set ASLR
 #   sh /t/work-bench.sh run ROW     run ROW once, timed in the guest:
 #                                   "RES ROW ms rc=N"
-# ASLR=0 turns address randomization off in prep (shared libraries and PIE
-# programs then load at the same addresses in every process). The sizes are
+# ASLR=N sets kernel.randomize_va_space in prep: the base boots with 0
+# (shared libraries and PIE programs load at the same addresses in every
+# process) unless kw.aslr=1, and ASLR=2 turns randomization on. The sizes are
 # variables too (PERL_N, PERL_START_N, PY_N, PY_TREE, CFLAGS, SH_N, BUN_CPU,
 # NODE_CPU; the C project's size is the host's C_UNITS and C_FUNCS).
 d=/tmp/wb

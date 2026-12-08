@@ -85,24 +85,26 @@ pub const Blocks = struct {
             // the block's own start: those end it, so a loop re-enters it
             // without a lookup (see `run`).
             if (end and n + 1 < max_block) {
-                if (ops.sideExit(d.op.h)) |hx| {
-                    if (d.op.imm != pc) {
-                        d.op.h = hx;
+                if (ops.sideExit(d.h())) |hx| {
+                    if (d.imm != pc) {
+                        d.lo = (d.lo & ~@as(u64, 0xff)) | @intFromEnum(hx);
                         end = false;
                     }
-                } else if (d.op.h == .b or d.op.h == .bl) {
-                    const t = d.op.imm;
+                } else if (d.h() == .b or d.h() == .bl) {
+                    const t = d.imm;
                     if (t & ~page_mask == vpage and t != pc) {
-                        if (d.op.h == .bl) {
+                        if (d.h() == .bl) {
                             const link = (next -% vpage); // 4..4096: may be the next page
-                            d.op = .{ .h = .bl_f, .d = @truncate(link), .e = @truncate(link >> 8), .imm = t };
-                        } else d.op = .{ .h = .b_f, .imm = t };
+                            d.lo = ops.opLo(.bl_f, 0, 0, 0, @truncate(link), @truncate(link >> 8), 0, 0);
+                        } else d.lo = @intFromEnum(ops.H.b_f);
                         cur = t;
                         end = false;
                     }
                 }
             }
-            o[n] = d.op;
+            // Two 8-byte stores (assigning an Op stores it byte by byte).
+            const slot: *[2]u64 = @ptrCast(&o[n]);
+            slot.* = .{ d.lo, d.imm };
             n += 1;
             if (end or cur & page_mask == 0 or cur & ~page_mask != vpage) break;
         }
@@ -258,7 +260,8 @@ pub fn trapEvent(cpu: *Cpu, regs: *Regs) u32 {
 /// kw_run: blocks run compiled (`-Dkwemu-jit`, once hot: jit.C.ready) or
 /// through `runOps`. Compiled code returns "done" (pc set; a side exit
 /// refunds the rest of its block here, a region's own side exits did it
-/// themselves) or hands op k of `lastBlock` back: `runOps` then finishes
+/// themselves; after an SVC, jc.code_syscall: return KW_EV_SYSCALL) or
+/// hands op k of `lastBlock` back: `runOps` then finishes
 /// that pass from op k of the same decode, with slot 32 set back to 0 first
 /// (compiled code stores pc there at its exit, and the ops read the slot as
 /// XZR). A compiled block's further self-loop passes enter its code again,
@@ -360,7 +363,17 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
                     xb = blk;
                 }
                 if (code >= jc.code_done) {
-                    if (code >= jc.code_side) left += blk.ninsn - (code - jc.code_side + 1);
+                    if (code >= jc.code_syscall) {
+                        if (code < jc.code_side) {
+                            // SVC, the block's last instruction, retired
+                            // in compiled code (charged with the block; pc
+                            // past it): what trapEvent does for it.
+                            h.trap = .syscall;
+                            cpu.priv.smc = 0;
+                            return event(cpu, .syscall, 0, 0, 0);
+                        }
+                        left += blk.ninsn - (code - jc.code_side + 1);
+                    }
                     left_region = true;
                     if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, blk.pc);
                     _ = epochCheck(cpu);

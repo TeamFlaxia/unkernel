@@ -19,7 +19,8 @@
 // default true, `KWEMU_JIT_FMA=0` turns it off); tail: caps bit 7 (tail calls are cheap; default true,
 // `KWEMU_JIT_TAIL=0` turns it off); v2: caps bit 8 (regions in module format v2,
 // one function per cluster of members; `KWEMU_JIT_V2=1`); chain: caps bit 9 (modules
-// enter the next module themselves; `KWEMU_JIT_CHAIN=1`); strict: a compile into a
+// enter the next module themselves; `KWEMU_JIT_CHAIN=1`); bit 10: the engine
+// validates both wide multiply instructions; strict: a compile into a
 // slot that is already installed is an error (it is legal after a second
 // kw_cpu_init, which forgets its slots). Errors are collected in stats.errors.
 // Every compile also calls the new f with cpu = 0, which must return 0 at
@@ -30,12 +31,13 @@
 import { writeFileSync } from "node:fs";
 export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fma = process.env.KWEMU_JIT_FMA !== "0", tail = process.env.KWEMU_JIT_TAIL !== "0", v2 = process.env.KWEMU_JIT_V2 === "1", chain = process.env.KWEMU_JIT_CHAIN === "1" } = {}) {
   const fused = simd && fma && fusedFma();
+  const wideMul = available && WebAssembly.validate(WIDE_MUL_PROBE);
   let mem, table, hook, big = true;
   const saved = new Map();
   const stats = { compiles: 0, frees: 0, failures: 0, bytes: 0, compileNs: 0n, errors: [] };
   const idx = (slot) => (big ? BigInt(slot) : slot);
   const imports = {
-    kw_host_jit_caps: () => (available ? 1 : 0) | (mem32 ? 2 : 0) | (eager ? 4 : 0) | (table_ ? 16 : 0) | (simd ? 32 : 0) | (fused ? 64 : 0) | (tail ? 128 : 0) | (v2 ? 256 : 0) | (chain ? 512 : 0),
+    kw_host_jit_caps: () => (available ? 1 : 0) | (mem32 ? 2 : 0) | (eager ? 4 : 0) | (table_ ? 16 : 0) | (simd ? 32 : 0) | (fused ? 64 : 0) | (tail ? 128 : 0) | (v2 ? 256 : 0) | (chain ? 512 : 0) | (wideMul ? 1024 : 0),
     kw_host_jit_compile(ptr, len, slot, flags) {
       const t0 = process.hrtime.bigint();
       try {
@@ -87,6 +89,16 @@ export function createJitHost({ available = true, eager = false, mem32 = false, 
     },
   };
 }
+
+// A function that uses both wide multiplies and drops both results of each.
+const WIDE_MUL_PROBE = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0,
+  1, 4, 1, 96, 0, 0,
+  3, 2, 1, 0,
+  10, 20, 1, 18, 0,
+  66, 0, 66, 0, 0xfc, 0x15, 26, 26,
+  66, 0, 66, 0, 0xfc, 0x16, 26, 26, 11,
+]);
 
 // f64x2/f32x4 relaxed_madd and relaxed_nmadd of three scalars splatted, lane
 // 0 out: exports a (f64 madd), b (f64 nmadd), c (f32 madd), d (f32 nmadd).

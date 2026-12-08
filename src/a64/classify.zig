@@ -53,7 +53,7 @@ pub fn main(init: std.process.Init) !u8 {
         // would keep the block it decoded from the previous word).
         const ev = m.runRef(1);
         const ok = ev != mach.EV_ILLEGAL;
-        try out.print(gpa, "{x:0>8} {s} {s} {s}\n", .{ w, @tagName(decode.route(w)), if (ok) "ok" else "ILLEGAL", @tagName(ops.decode(w, code_va).op.h) });
+        try out.print(gpa, "{x:0>8} {s} {s} {s}\n", .{ w, @tagName(decode.route(w)), if (ok) "ok" else "ILLEGAL", @tagName(ops.decode(w, code_va).h()) });
     }
     try std.Io.File.stdout().writeStreamingAll(io, out.items);
     return 0;

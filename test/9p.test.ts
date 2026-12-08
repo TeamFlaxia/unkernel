@@ -356,6 +356,24 @@ test("qid.version changes with the data; qid.path is stable across renames and m
 	assert.notEqual((await p.walk(0, ["a"])).qids[0]!.path, b.path);
 });
 
+test("the export root's qid.path does not come from the backend's inode number, so a guest restored onto another directory keeps its mount root; other files keep theirs", async () => {
+	const { mount } = setup();
+	const rootWith = (ino: number): Fs => ({
+		getattr: (p) => {
+			if (p === "/") return { type: "dir", ino };
+			if (p === "/f") return { type: "file", size: 0, ino: ino + 1 };
+			throw new FsError("ENOENT");
+		},
+		readdir: () => [{ name: "f", type: "file" }],
+		open: () => ({ read: () => new Uint8Array(0) }),
+	});
+	const a = (await mount(rootWith(100))).c;
+	const b = (await mount(rootWith(200))).c;
+	assert.equal((await a.getattr(0)).qid.path, (await b.getattr(0)).qid.path);
+	assert.equal((await a.walk(0, ["f"])).qids[0]!.path, 101n);
+	assert.equal((await b.walk(0, ["f"])).qids[0]!.path, 201n);
+});
+
 test("an open file keeps working after it is renamed or removed (MemoryFs); a fid walked over in place closes its file", async () => {
 	const { mount } = setup();
 	const fs = new MemoryFs({ "f.txt": "abc" });

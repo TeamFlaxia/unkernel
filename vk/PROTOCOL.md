@@ -593,9 +593,10 @@ sides can (Amendments, "External present").
   carry at most 16 MiB each (a multi-MiB upload is several frames).
 - ICD (round 4): GPU-written buffers are now marked at each draw or
   dispatch, only for the storage buffers the bound pipeline's shaders may
-  write (the ICD scans each module's SPIR-V for storage-buffer variables
-  not decorated NonWritable; a module it cannot read marks everything, as
-  before). Mapped memory is page-aligned.
+  write. The ICD scans each module's SPIR-V: a variable decorated
+  NonWritable, or whose derived pointers provably reach only loads,
+  OpArrayLength and access chains, is read-only; a module it cannot read
+  marks everything, as before. Mapped memory is page-aligned.
 - Host (ICD agent, round 4): compute stages get their read-only storage
   buffers as `read_write` (WGSL rewritten after translation, layout type
   "storage"): ggml-vulkan binds one buffer at different offsets read-only
@@ -1056,4 +1057,6 @@ sides can (Amendments, "External present").
     range of its buffer (VK_WHOLE_SIZE: to the buffer's end): read by a
     draw or dispatch for the submit flush, and, for a storage texel buffer
     the bound pipeline may write (the ICD's scan: an imageBuffer variable
-    not decorated NonWritable), GPU-written there for readback.
+    not decorated NonWritable), GPU-written there for readback. The same
+    scan recognizes plain storage buffers that the module never writes,
+    so they are not read back after a fence wait.

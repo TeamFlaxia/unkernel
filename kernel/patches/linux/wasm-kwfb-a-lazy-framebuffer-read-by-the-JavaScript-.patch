@@ -8,7 +8,8 @@ display. At boot it asks the host (wasm_driver_fb_init(); < 0 means no
 display) and registers nothing without one, so a normal boot only pays
 for the code. With a display, /dev/fb0 is a 32 bpp XRGB8888 framebuffer
 on a platform device (the X.Org fbdev driver skips a framebuffer without
-a device/subsystem link in sysfs).
+a device/subsystem link in sysfs). Booting with kwfb.alpha=1 selects
+ARGB8888 with straight alpha for compositors.
 
 No pixel memory exists until the first open. The mode is chosen then:
 the driver asks the host for the size it wants (wasm_driver_fb_mode():
@@ -58,8 +59,8 @@ as on UP while it runs.
 ---
  drivers/video/fbdev/Kconfig  |  10 +
  drivers/video/fbdev/Makefile |   1 +
- drivers/video/fbdev/kwfb.c   | 402 +++++++++++++++++++++++++++++++++++
- 3 files changed, 413 insertions(+)
+ drivers/video/fbdev/kwfb.c   | 413 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 424 insertions(+)
  create mode 100644 drivers/video/fbdev/kwfb.c
 
 diff --git a/drivers/video/fbdev/Kconfig b/drivers/video/fbdev/Kconfig
@@ -94,7 +95,7 @@ diff --git a/drivers/video/fbdev/kwfb.c b/drivers/video/fbdev/kwfb.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/video/fbdev/kwfb.c
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,413 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * kwfb: a framebuffer whose pixels the JavaScript host (unkernel) reads
@@ -121,7 +122,10 @@ new file mode 100644
 + * not refused.
 + *
 + * Pixels are XRGB8888 (32 bpp, little endian: B, G, R, X), rows packed
-+ * (line_length = 4 * xres). A program may ask for another size with
++ * (line_length = 4 * xres). With kwfb.alpha=1 they are ARGB8888 instead,
++ * straight (not premultiplied) alpha in the X byte, for a compositor that
++ * wants the host page to show through: a program that leaves X at 0 is
++ * then invisible. A program may ask for another size with
 + * FBIOPUT_VSCREENINFO; the buffer is then reallocated, which is allowed
 + * only while the caller's open file is the only one and nothing is mapped
 + * (-EBUSY otherwise, unless the size does not change). fbdev maps under
@@ -160,8 +164,14 @@ new file mode 100644
 +#define KWFB_MIN	64		/* pixels, each side */
 +#define KWFB_MAX	4096		/* pixels, each side */
 +#define KWFB_MAX_BYTES	(PAGE_SIZE << MAX_PAGE_ORDER)
-+/* DRM_FORMAT_XRGB8888, fourcc "XR24". */
-+#define KWFB_FORMAT	0x34325258
++/* DRM_FORMAT_XRGB8888 and DRM_FORMAT_ARGB8888, fourccs "XR24", "AR24". */
++#define KWFB_XRGB8888	0x34325258
++#define KWFB_ARGB8888	0x34325241
++
++/* Select straight alpha for a compositor that owns the framebuffer. */
++static bool alpha;
++module_param(alpha, bool, 0444);
++MODULE_PARM_DESC(alpha, "Expose ARGB8888 instead of XRGB8888");
 +
 +/* Host imports, module "unkernel" (js/core/display.ts). Never suspend. */
 +/* < 0: the host has no display (no device is registered). */
@@ -255,7 +265,8 @@ new file mode 100644
 +	var->red = (struct fb_bitfield){ .offset = 16, .length = 8 };
 +	var->green = (struct fb_bitfield){ .offset = 8, .length = 8 };
 +	var->blue = (struct fb_bitfield){ .offset = 0, .length = 8 };
-+	var->transp = (struct fb_bitfield){ };
++	var->transp = alpha ? (struct fb_bitfield){ .offset = 24, .length = 8 } :
++		(struct fb_bitfield){ };
 +	var->nonstd = 0;
 +	/* The physical size, for programs that derive a DPI from it. */
 +	if (w == kwfb.width && h == kwfb.height && kwfb.mm_w && kwfb.mm_h) {
@@ -301,7 +312,8 @@ new file mode 100644
 +	info->fix.smem_len = w * h * 4;
 +	info->fix.line_length = w * 4;
 +	if (p)
-+		mm = kwfb_host_attach(p, w, h, w * 4, KWFB_FORMAT);
++		mm = kwfb_host_attach(p, w, h, w * 4,
++				      alpha ? KWFB_ARGB8888 : KWFB_XRGB8888);
 +	else
 +		kwfb_host_attach(NULL, 0, 0, 0, 0);
 +	kwfb.mm_w = mm >> 16;

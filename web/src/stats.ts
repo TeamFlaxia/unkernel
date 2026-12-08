@@ -23,7 +23,10 @@
 //   users' /proc/<pid>/fd is not, so their servers' owners stay unknown.
 // - Host counters without the guest (vm.stats(): block I/O, the JIT's
 //   compiles, task switches, kwemu's instruction count on a stats kernel),
-//   taken with each sample, and guest GL's (vm.gl: the renderer's state and
+//   taken with each sample, the WASI programs' time (KW.wasi's
+//   stats.busyMs, taken with each guest read: the host's wasm engine runs
+//   them in workers of their own while the guest sees kwwasi asleep, so
+//   /proc/stat misses them; derive() counts them into the CPU share), and guest GL's (vm.gl: the renderer's state and
 //   WebGL2 implementation, its command buffers and the time it spent on
 //   them, virtio-gpu's presents, fences and errors; the Wayland compositor's
 //   GPU commits, wayland/buffers.ts stats), and guest Vulkan's (vm.vk: the
@@ -59,7 +62,7 @@
 //   derive()), which work outside the browser too.
 import { useEffect, useSyncExternalStore } from "react";
 import { KW } from "./kw.ts";
-import type { InstanceStats, KernelHandle } from "./sdk.ts";
+import type { InstanceStats, KernelHandle, WasiExecServer } from "./sdk.ts";
 import { groupPorts, parseOwners, parseTcp, type GuestPort, type Listener, type Owner } from "./ports.ts";
 import { createStore, phase, ui$, type Phase } from "./store.ts";
 import { stats as wlStats } from "./wayland/buffers.ts";
@@ -279,9 +282,17 @@ export interface TopProc { pid: number; comm: string; cpu: number | null; rss: n
 
 /** What two reads in a row give: shares of the CPUs and rates. */
 export interface Derived {
-	/** Share of all CPUs busy, 0 to 1. */
+	/** Share of all CPUs busy, 0 to 1: the guest's CPUs, and its WASI programs (`wasi`) as that much more CPU time. */
 	cpu: number | null;
+	/** Each guest CPU's share (without WASI programs). */
 	cpus: number[] | null;
+	/**
+	 * The guest's WASI programs (kwwasi's: the host's wasm engine runs them
+	 * in workers of their own, and the guest sees kwwasi asleep meanwhile),
+	 * in threads running on average: 1 is one program computing all along.
+	 * null: not known (no WASI server, no earlier sample).
+	 */
+	wasi: number | null;
 	/** Bytes per second, all interfaces but lo. */
 	rx: number | null;
 	tx: number | null;
@@ -297,14 +308,21 @@ const netSum = (r: Raw) => r.net.filter((n) => n.name !== "lo").reduce((a, n) =>
 /**
  * Deltas between two reads; `dt` is the wall time between them in seconds,
  * used where the guest's own uptime does not say (it is the better clock:
- * the read's latency does not skew it).
+ * the read's latency does not skew it). `wasi`: the guest's WASI programs
+ * over about the same span, in threads running (WasiExecStats.busyMs per
+ * ms), added to the busy share as that many CPUs' worth of time, as if the
+ * guest's CPUs had run them (the share stays at most 1).
  */
-export function derive(prev: Raw | null, cur: Raw, dt: number): Derived {
-	const d: Derived = { cpu: null, cpus: null, rx: null, tx: null, ctxt: null, procs: [] };
+export function derive(prev: Raw | null, cur: Raw, dt: number, wasi: number | null = null): Derived {
+	const d: Derived = { cpu: null, cpus: null, wasi: null, rx: null, tx: null, ctxt: null, procs: [] };
 	const secs = prev?.uptime != null && cur.uptime != null && cur.uptime > prev.uptime ? cur.uptime - prev.uptime : dt;
 	const ps = prev?.stat, cs = cur.stat;
 	if (ps && cs) {
 		d.cpu = share(ps.all, cs.all);
+		if (d.cpu != null && wasi != null) {
+			d.wasi = Math.max(0, wasi);
+			d.cpu = Math.min(1, d.cpu + d.wasi / Math.max(1, cs.cpus.length));
+		}
 		if (cs.cpus.length > 1 && ps.cpus.length === cs.cpus.length) d.cpus = cs.cpus.map((c, i) => share(ps.cpus[i]!, c) ?? 0);
 		if (ps.ctxt != null && cs.ctxt != null && secs > 0) d.ctxt = Math.max(0, (cs.ctxt - ps.ctxt) / secs);
 	}
@@ -331,8 +349,10 @@ export function derive(prev: Raw | null, cur: Raw, dt: number): Derived {
 export interface Point {
 	/** Date.now() when it was taken. */
 	t: number;
+	/** Derived.cpu, .cpus and .wasi of the guest read. */
 	cpu: number | null;
 	cpus: number[] | null;
+	wasi: number | null;
 	/** Guest memory in use (MemTotal - MemAvailable) and its total, bytes. */
 	mem: number | null;
 	memTotal: number | null;
@@ -463,6 +483,22 @@ let prevHost: { t: number; s: InstanceStats } | null = null;
 let prevGpu: { t: number; frames: number; submits: number | null; busyMs: number | null } | null = null;
 /** Guest Vulkan's renderer counters at the last sample (with the device losses then: a new renderer counts from 0). */
 let prevVk: { t: number; losses: number; r: NonNullable<VkInfo["renderer"]>; busyMs: number } | null = null;
+/** The WASI programs' server and its busy ms at the last guest read (wasiRate()). */
+let prevWasi: { srv: WasiExecServer; ms: number; at: number } | null = null;
+
+/**
+ * The guest's WASI programs since the last guest read, in threads running
+ * (KW.wasi's stats.busyMs per ms), or null (no server, a new one, no
+ * earlier read); taken with each guest read.
+ */
+function wasiRate(): number | null {
+	const srv = KW.wasi, p = prevWasi;
+	if (!srv) return (prevWasi = null);
+	const ms = srv.stats.busyMs, at = performance.now();
+	prevWasi = { srv, ms, at };
+	return p && p.srv === srv && at > p.at ? Math.max(0, (ms - p.ms) / (at - p.at)) : null;
+}
+
 /** The listening sockets' owners looked up, by inode (null: not found, another user's process), for the kernel `ownersOf`; only those still listening. */
 let owners = new Map<number, Owner | null>();
 let ownersOf: KernelHandle | null = null;
@@ -506,7 +542,7 @@ async function tick(): Promise<void> {
 	const why = blocked();
 	if ($.get().idle !== why) $.set({ idle: why });
 	if (why) {
-		prevHost = prevGpu = prevVk = null;
+		prevHost = prevGpu = prevVk = prevWasi = null;
 		// Not running (not merely hidden): its servers are not there to open.
 		if (!document.hidden && $.get().ports) { $.set({ ports: null }); owners = new Map(); }
 		schedule();
@@ -525,7 +561,7 @@ async function tick(): Promise<void> {
 
 async function sample(vm: KernelHandle): Promise<void> {
 	const t = Date.now();
-	const pt: Point = { t, cpu: null, cpus: null, mem: null, memTotal: null, rx: null, tx: null, rd: null, wr: null, jit: null, sw: null, mips: null, fps: null, glCmd: null, glBusy: null,
+	const pt: Point = { t, cpu: null, cpus: null, wasi: null, mem: null, memTotal: null, rx: null, tx: null, rd: null, wr: null, jit: null, sw: null, mips: null, fps: null, glCmd: null, glBusy: null,
 		vkFps: null, vkExt: null, vkDraws: null, vkDispatch: null, vkSubmits: null, vkUp: null, vkDown: null, vkBusy: null };
 	// Host counters: no guest involved.
 	let host: StatsState["host"] = $.get().host;
@@ -559,10 +595,11 @@ async function sample(vm: KernelHandle): Promise<void> {
 		if (isFull) fullReads++;
 		else if (guest) { raw.release ||= guest.raw.release; raw.ifs = guest.raw.ifs; }
 		const prev = guest && t - guest.t < GAP ? guest.raw : null;
-		const derived = derive(prev, raw, guest ? (t - guest.t) / 1000 : 0);
+		const wasi = wasiRate();
+		const derived = derive(prev, raw, guest ? (t - guest.t) / 1000 : 0, prev ? wasi : null);
 		guest = { t, raw, derived };
 		if (raw.df) df = raw.df;
-		Object.assign(pt, { cpu: derived.cpu, cpus: derived.cpus, rx: derived.rx, tx: derived.tx });
+		Object.assign(pt, { cpu: derived.cpu, cpus: derived.cpus, wasi: derived.wasi, rx: derived.rx, tx: derived.tx });
 		if (raw.mem) { pt.mem = raw.mem.total - raw.mem.available; pt.memTotal = raw.mem.total; }
 	} catch {
 		waiting = true; // not reported: the guest may not run its kwtty yet, or the kernel stopped

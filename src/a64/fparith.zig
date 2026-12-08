@@ -65,7 +65,7 @@
 //!    Inf or NaN encodings: NaN converts to zero with IOC, Inf and
 //!    overflow to the largest value with IOC).
 //!
-//! Not here: FP16 arithmetic, FRINT32/64, FJCVTZS, BF16, FEAT_RPRES.
+//! Not here: FP16 arithmetic, FRINT32/64, BF16, FEAT_RPRES.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -77,6 +77,41 @@ pub const OFC = c.FPSR_OFC;
 pub const UFC = c.FPSR_UFC;
 pub const IXC = c.FPSR_IXC;
 pub const IDC = c.FPSR_IDC;
+
+/// FPToFixedJS: truncate modulo 2^32. Only an exact signed int32 sets Z;
+/// unlike IEEE equality, JavaScript distinguishes the two zeros here.
+pub fn toFixedJS(raw: u64, fpcr: u32, fl: *u32) struct { value: u32, exact: bool } {
+    const mag = raw & 0x7fff_ffff_ffff_ffff;
+    const negative = raw != mag;
+    if (mag == 0) return .{ .value = 0, .exact = !negative };
+
+    const exp: i32 = @as(i32, @intCast(mag >> 52)) - 1023;
+    if (exp < 0) {
+        fl.* |= if (exp == -1023 and fpcr & c.FPCR_FZ != 0) IDC else IXC;
+        return .{ .value = 0, .exact = false };
+    }
+    // At 2^84 even a single ulp is a multiple of 2^32. NaNs and
+    // infinities also return zero with invalid operation.
+    if (exp >= 84) {
+        fl.* |= IOC;
+        return .{ .value = 0, .exact = false };
+    }
+
+    const sig = (mag & 0x000f_ffff_ffff_ffff) | (1 << 52);
+    var integer: u64 = undefined;
+    var fraction = false;
+    if (exp < 52) {
+        const shift: u6 = @intCast(52 - exp);
+        integer = sig >> shift;
+        fraction = integer << shift != sig;
+    } else {
+        integer = sig << @intCast(exp - 52);
+    }
+    const overflow = exp > 31 or integer > @as(u64, 0x7fff_ffff) + @intFromBool(negative);
+    if (overflow) fl.* |= IOC else if (fraction) fl.* |= IXC;
+    const low: u32 = @truncate(integer);
+    return .{ .value = if (negative) 0 -% low else low, .exact = !overflow and !fraction };
+}
 
 /// The rounding modes of the pseudocode (FPRounding_*). `odd` is round to
 /// odd (von Neumann), only for FCVTXN through `convert`.

@@ -50,6 +50,7 @@
 // connections and datagrams (except through a tunnel).
 
 import type { Kernel, NetDevice } from "./kernel.ts";
+import { fold, sum16 } from "./net-checksum.ts";
 import { FRAG_NEEDED, RewrittenFlows, TUNNEL_MTU, newTunnelStats, tunnelEgress, tunnelIngress, tunnelPass, type NetTunnelStats } from "./net-tunnel.ts";
 import { errorText } from "./output.ts";
 
@@ -206,19 +207,6 @@ export const ip4str = (n: number): string => `${n >>> 24}.${(n >>> 16) & 255}.${
 
 function parseMac(s: string): Uint8Array {
 	return Uint8Array.from(s.split(":").map((h) => parseInt(h, 16)));
-}
-
-// Internet checksum helpers.
-function sum16(u8: Uint8Array, off: number, len: number, s = 0): number {
-	const end = off + len;
-	let i = off;
-	for (; i + 1 < end; i += 2) s += (u8[i]! << 8) | u8[i + 1]!;
-	if (i < end) s += u8[i]! << 8;
-	return s;
-}
-function fold(s: number): number {
-	while (s > 0xffff) s = (s & 0xffff) + Math.floor(s / 65536);
-	return ~s & 0xffff;
 }
 
 const seqLt = (a: number, b: number) => ((a - b) | 0) < 0;

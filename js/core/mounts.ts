@@ -248,22 +248,20 @@ export class MountTable {
 	}
 
 	/**
-	 * Why a snapshot cannot be started now, or undefined. `keep`: the
-	 * snapshot can keep mounts (inline: the 9p server runs on the kernel's
-	 * thread, so it is saved at the snapshot point; in worker mode only with
-	 * commit, saved while the worker holds the kernel); without it any mount
-	 * refuses, since a restored machine would not get its 9p session back.
+	 * Why a snapshot cannot be started now, or undefined. Mounts do not
+	 * refuse it: inline the 9p server runs on the kernel's thread, so it is
+	 * saved at the snapshot point; in worker mode it is saved on the owner
+	 * while the worker holds the kernel there (WorkerKernel.snapshot()).
 	 */
-	snapshotBlocker(keep = false): string | undefined {
+	snapshotBlocker(): string | undefined {
 		if (this.#boot) return "createKernel's mounts are still being mounted";
-		if (!keep && this.#mounts.size) return `host file systems are mounted (${[...this.#mounts.keys()].join(", ")}); unmount them first, or take it with commit (a worker's snapshot keeps them only then)`;
 		for (const h of this.#mounts.values()) if (h.state !== "mounted") return `${h.path} is being ${h.state === "mounting" ? "mounted" : "unmounted"}`;
 		return undefined;
 	}
 
 	/** At the snapshot point: why the mounts cannot be saved now (a request in flight), or "". */
 	snapshotBusy(): string {
-		const why = this.snapshotBlocker(true);
+		const why = this.snapshotBlocker();
 		if (why) return why;
 		for (const h of this.#mounts.values()) {
 			const b = this.#server!.exportBusy(h.exp);

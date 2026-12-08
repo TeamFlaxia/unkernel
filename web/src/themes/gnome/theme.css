@@ -1,0 +1,777 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (C) 2026 Pooya Parsa <pooya@pi0.io> */
+/* The gnome desktop theme: every rule under :root[data-desktop="gnome"] (themes/types.ts).
+   GNOME Shell 50 and libadwaita 1.9, from their stylesheets' values
+   (gnome-shell data/theme/gnome-shell-sass, libadwaita src/stylesheet;
+   NOTICE.md), dark and light after the page's colour theme (data-theme):
+   :root[data-desktop="gnome"] the tokens (the page's --color-* and its parts' tokens as Adwaita's),
+   then the panel, its menus, the windows and their header bars, the
+   overview and the dash, the app grid (the page's launcher), the page's
+   controls, dialogs, toast and system apps, compact mode. Unlayered, so
+   it wins over the page's components and utilities it restyles. */
+
+/* ---- fonts (assets/fonts, Adwaita Sans and Adwaita Mono, subset; NOTICE.md) ---- */
+@font-face {
+	font-family: "Adwaita Sans";
+	src: url("./assets/fonts/AdwaitaSans-Regular.woff2") format("woff2-variations"), url("./assets/fonts/AdwaitaSans-Regular.woff2") format("woff2");
+	font-weight: 100 900; font-style: normal; font-display: swap;
+}
+@font-face {
+	font-family: "Adwaita Mono";
+	src: url("./assets/fonts/AdwaitaMono-Regular.woff2") format("woff2");
+	font-weight: 400; font-style: normal; font-display: swap;
+}
+
+/* ---- tokens: dark (the default) ------------------------------------------ */
+:root[data-desktop="gnome"] {
+	--font-sans: "Adwaita Sans", "Cantarell", "Inter", system-ui, sans-serif;
+	--font-mono: "Adwaita Mono", "Source Code Pro", ui-monospace, monospace;
+
+	/* libadwaita's named colours (src/stylesheet/_colors.scss), dark. */
+	--gn-window-bg: #222226; --gn-window-fg: #fff;
+	--gn-view-bg: #1d1d20;
+	--gn-headerbar-bg: #2e2e32; --gn-headerbar-shade: rgb(0 0 6 / 36%); --gn-headerbar-backdrop: #222226;
+	--gn-sidebar-bg: #2e2e32; --gn-sidebar-border: rgb(0 0 6 / 36%);
+	--gn-card-bg: rgb(255 255 255 / 8%); --gn-card-shade: rgb(0 0 6 / 36%);
+	--gn-dialog-bg: #36363a; --gn-popover-bg: #36363a;
+	--gn-accent-bg: #3584e4; --gn-accent-bg-hover: #478fe6; --gn-accent: #81d0ff;
+	--gn-destructive-bg: #c01c28; --gn-error: #ff938c; --gn-success: #78e9ab; --gn-warning: #ffc252;
+	--gn-dim-fg: rgb(255 255 255 / 55%);
+	--gn-border: rgb(255 255 255 / 15%);
+	--gn-window-outline: rgb(255 255 255 / 7%);
+	/* gnome-shell's (gnome-shell-sass _colors.scss, _default-colors.scss), dark. */
+	--gn-shell-bg: #36363a; --gn-shell-fg: #fafafb; --gn-shell-border: #424247;
+	--gn-shell-hover: #53535a; --gn-shell-active: #58585f;
+	--gn-shell-shadow: 0 2px 4px rgb(0 0 0 / 20%);
+	--gn-panel-bg: #000; --gn-panel-fg: #fafafb; --gn-panel-border: transparent;
+	--gn-qs-toggle: #48484c; --gn-qs-toggle-hover: #525256; --gn-qs-arrow: #5a5a5f;
+	--gn-system-fg: #fafafb; --gn-system-base: #222226; --gn-system-overlay: #38383b;
+	--gn-tooltip-bg: rgb(0 0 0 / 90%);
+	/* The overview is dark in both styles (system colours). */
+	--gn-tile-hover: #333339; --gn-tile-active: #38383e;
+	--gn-dash-hover: #49494d; --gn-dash-active: #4e4e53;
+	--gn-folder-bg: #353539; --gn-folder-hover: #3f3f44;
+
+	/* The page's tokens (style.css) as Adwaita's. */
+	--color-bg: #1d1d20;
+	--color-surface: #222226;
+	--color-hover: #2e2e32;
+	--color-line: #38383c;
+	--color-line-strong: #4a4a4f;
+	--color-fg: #ffffff;
+	--color-muted: #bdbdbe;
+	--color-faint: #9c9c9d;
+	--color-ok: #78e9ab;
+	--color-warn: #ffc252;
+	--color-err: #ff938c;
+	--color-off: #9c9c9d;
+	--color-accent: #81d0ff;
+	--color-ink: #fff;
+
+	--tb-h: 32px;
+	--tb-shadow: none;
+	--wm-title: 46px;
+	--wm-strip: 36px;
+	--wm-btn: 34px;
+	--wm-border: transparent;
+	--wm-border-focus: transparent;
+	--wm-shadow: 0 0 14px 5px transparent, 0 0 10px 5px rgb(0 0 0 / 8%), 0 0 0 1px rgb(0 0 0 / 5%);
+	--wm-shadow-focus: 0 0 14px 5px rgb(0 0 0 / 15%), 0 0 5px 2px rgb(0 0 0 / 10%), 0 0 0 1px rgb(0 0 0 / 5%);
+	--wm-title-bg: var(--gn-headerbar-backdrop);
+	--wm-title-bg-focus: var(--gn-headerbar-bg);
+	--wm-title-line: var(--gn-headerbar-shade);
+	--wm-snap-bg: rgb(255 255 255 / 10%);
+	--wm-snap-shadow: none;
+	--popover-bg: var(--gn-shell-bg);
+	--popover-blur: none;
+	--popover-border: var(--gn-shell-border);
+	--popover-shadow: var(--gn-shell-shadow);
+	--alert-bg: var(--gn-dialog-bg);
+	--alert-border: transparent;
+	--alert-shadow: 0 1px 5px 1px rgb(0 0 0 / 9%), 0 2px 14px 3px rgb(0 0 0 / 5%);
+	--alert-dim: rgb(0 0 0 / 50%);
+	--hud-bg: var(--gn-shell-bg);
+	--hud-shadow: 0 2px 4px rgb(0 0 0 / 20%);
+	--launcher-dim: transparent;
+	--launcher-panel: var(--gn-system-overlay);
+	--launcher-panel-shadow: inset 0 0 0 1px rgb(250 250 251 / 10%);
+	--dock-face-bg: transparent;
+	--dock-label-shadow: none;
+	--glass-bg: var(--gn-system-overlay);
+	--glass-blur: none;
+	--glass-border: transparent;
+	--glass-sheen: none;
+	--glass-shadow: none;
+}
+/* Light: libadwaita's and gnome-shell's light colours (the overview stays dark). */
+:root[data-desktop="gnome"][data-theme="light"] {
+	--gn-window-bg: #fafafb; --gn-window-fg: rgb(0 0 6 / 80%);
+	--gn-view-bg: #fff;
+	--gn-headerbar-bg: #fff; --gn-headerbar-shade: rgb(0 0 6 / 12%); --gn-headerbar-backdrop: #fafafb;
+	--gn-sidebar-bg: #ebebed; --gn-sidebar-border: rgb(0 0 6 / 7%);
+	--gn-card-bg: #fff; --gn-card-shade: rgb(0 0 6 / 7%);
+	--gn-dialog-bg: #fafafb; --gn-popover-bg: #fff;
+	--gn-accent-bg: #3584e4; --gn-accent-bg-hover: #478fe6; --gn-accent: #0461be;
+	--gn-destructive-bg: #e01b24; --gn-error: #c30000; --gn-success: #007c3d; --gn-warning: #905400;
+	--gn-dim-fg: rgb(0 0 6 / 44%);
+	--gn-border: rgb(0 0 6 / 15%);
+	--gn-window-outline: rgb(255 255 255 / 50%);
+	--gn-shell-bg: #fafafb; --gn-shell-fg: #222226; --gn-shell-border: #e6e6eb;
+	--gn-shell-hover: #d8d8e0; --gn-shell-active: #d2d2dc;
+	--gn-shell-shadow: 0 2px 4px rgb(0 0 0 / 5%);
+	--gn-panel-bg: #fafafb; --gn-panel-fg: #222226; --gn-panel-border: rgb(34 34 38 / 10%);
+	--gn-qs-toggle: #e0e0e1; --gn-qs-toggle-hover: #d6d6d7; --gn-qs-arrow: #d4d4d8;
+	--gn-folder-bg: #3c3c40; --gn-folder-hover: #46464b;
+
+	--color-bg: #ffffff;
+	--color-surface: #fafafb;
+	--color-hover: #ebebed;
+	--color-line: #dfdfe2;
+	--color-line-strong: #c8c8cc;
+	--color-fg: #333338;
+	--color-muted: #5e5e63;
+	--color-faint: #6b6b70;
+	--color-ok: #007c3d;
+	--color-warn: #905400;
+	--color-err: #c30000;
+	--color-off: #77777b;
+	--color-accent: #0461be;
+	--color-ink: #000;
+
+	--wm-shadow: 0 0 14px 5px transparent, 0 0 10px 5px rgb(0 0 0 / 8%), 0 0 0 1px rgb(0 0 0 / 5%);
+	--wm-shadow-focus: 0 0 14px 5px rgb(0 0 0 / 15%), 0 0 5px 2px rgb(0 0 0 / 10%), 0 0 0 1px rgb(0 0 0 / 5%);
+	--wm-snap-bg: rgb(53 132 228 / 15%);
+	--alert-dim: rgb(0 0 0 / 30%);
+	--hud-shadow: 0 2px 4px rgb(0 0 0 / 5%);
+}
+
+:root[data-desktop="gnome"], :root[data-desktop="gnome"] body { font-family: var(--font-sans); }
+/* The page's mono text outside the terminals and logs reads as GNOME's UI: its sans. */
+:root[data-desktop="gnome"] :is(.popover, [role="menu"], .kw-app [data-pane], .hud-panel, #launcher).font-mono,
+:root[data-desktop="gnome"] .kw-app section[data-pane].font-mono { font-family: var(--font-sans); }
+
+/* A symbolic icon (icons.tsx Sym): Adwaita's SVG as a mask over the text colour. */
+:root[data-desktop="gnome"] .gn-sym {
+	display: inline-block; flex: none; background-color: currentColor;
+	mask-position: center; mask-size: contain; mask-repeat: no-repeat;
+	-webkit-mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat;
+}
+
+/* ---- the default wallpaper: Adwaita's (gnome-backgrounds adwaita-l/-d) ---- */
+:root[data-desktop="gnome"] #app { background: #3071ae url("./assets/backgrounds/adwaita-d.webp") center / cover no-repeat; }
+:root[data-desktop="gnome"][data-theme="light"] #app { background-image: url("./assets/backgrounds/adwaita-l.webp"); }
+:root[data-desktop="gnome"] .wallpaper > .wp-default,
+:root[data-desktop="gnome"] .gn-wp-default { background: #3071ae url("./assets/backgrounds/adwaita-d.webp") center / cover no-repeat; }
+:root[data-desktop="gnome"][data-theme="light"] :is(.wallpaper > .wp-default, .gn-wp-default) { background-image: url("./assets/backgrounds/adwaita-l.webp"); }
+:root[data-desktop="gnome"] #desktop { background: none; }
+
+/* ---- the panel (Panel.tsx; gnome-shell _panel.scss) ------------------------ */
+:root[data-desktop="gnome"] #topbar.gn-panel {
+	display: grid; grid-template-columns: 1fr auto 1fr; gap: 0;
+	height: calc(var(--st) + var(--tb-h)); padding: var(--st) max(0px, var(--sr)) 0 max(0px, var(--sl));
+	background: var(--gn-panel-bg); color: var(--gn-panel-fg); text-shadow: none;
+	box-shadow: inset 0 -.5px 0 0 var(--gn-panel-border);
+	font: 700 14.67px/1 var(--font-sans); font-variant-numeric: tabular-nums;
+	transition: background-color 250ms, color 250ms, box-shadow 250ms;
+}
+:root[data-desktop="gnome"][data-gn-overview]:not([data-gn-overview="leaving"]) #topbar.gn-panel { background: transparent; color: var(--gn-system-fg); box-shadow: none; }
+:root[data-desktop="gnome"] .gn-panel-left, :root[data-desktop="gnome"] .gn-panel-center, :root[data-desktop="gnome"] .gn-panel-right { display: flex; align-items: center; height: 100%; min-width: 0; }
+:root[data-desktop="gnome"] .gn-panel-center { position: relative; justify-content: center; }
+:root[data-desktop="gnome"] .gn-panel-right { justify-content: flex-end; }
+:root[data-desktop="gnome"] #gn-date-anchor { position: absolute; top: 0; left: 50%; height: 100%; translate: -50% 0; visibility: hidden; pointer-events: none; }
+:root[data-desktop="gnome"] .gn-panel-btn {
+	position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none;
+	height: 100%; padding: 0 12px; border: 3px solid transparent; border-radius: 999px;
+	background-clip: padding-box; color: inherit; font: inherit;
+	transition: box-shadow 100ms ease-out;
+}
+:root[data-desktop="gnome"] .gn-panel-btn:hover { box-shadow: inset 0 0 0 100px color-mix(in srgb, currentColor 17%, transparent); }
+:root[data-desktop="gnome"] .gn-panel-btn:active,
+:root[data-desktop="gnome"] .gn-panel-btn[data-open] { box-shadow: inset 0 0 0 100px color-mix(in srgb, currentColor 28%, transparent); }
+:root[data-desktop="gnome"] .gn-panel-btn[data-open]:hover { box-shadow: inset 0 0 0 100px color-mix(in srgb, currentColor 32%, transparent); }
+:root[data-desktop="gnome"] .gn-panel-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gn-accent-bg) 80%, transparent); }
+:root[data-desktop="gnome"] .gn-activities { padding: 0 9px; }
+:root[data-desktop="gnome"] .gn-ws-dots { display: flex; align-items: center; gap: 5px; padding: 0 4px; }
+:root[data-desktop="gnome"] .gn-ws-dots > i { display: block; width: 8px; height: 8px; border-radius: 999px; background: currentColor; scale: .75; opacity: .5; transition: width 250ms, scale 250ms, opacity 250ms; }
+:root[data-desktop="gnome"] .gn-ws-dots > i[data-active] { width: 29px; scale: 1; opacity: 1; }
+:root[data-desktop="gnome"] .gn-clock { padding: 0 12px; }
+:root[data-desktop="gnome"] .gn-clock-text { white-space: pre; }
+:root[data-desktop="gnome"] .gn-message-dot { width: 5px; height: 5px; margin-right: 4px; border-radius: 50%; background: currentColor; }
+:root[data-desktop="gnome"] .gn-status { padding: 0 9px; }
+:root[data-desktop="gnome"] .gn-status-icons { display: flex; align-items: center; gap: 4px; }
+:root[data-desktop="gnome"] .gn-status-icons > .gn-sym { margin: 0 2px; }
+:root[data-desktop="gnome"] .gn-status-icons > .gn-privacy { color: #ffa348; }
+:root[data-desktop="gnome"][data-theme="light"] .gn-status-icons > .gn-privacy { color: #ff7800; }
+/* The boot indicator (BootIndicator.tsx) as a panel button. */
+:root[data-desktop="gnome"] #topbar .tb-boot { height: 100%; }
+:root[data-desktop="gnome"] #topbar .tb-boot-btn {
+	height: 100%; padding: 0 12px; border: 3px solid transparent; border-radius: 999px; background: none; color: inherit; font: inherit;
+}
+:root[data-desktop="gnome"] #topbar .tb-boot-btn:hover { box-shadow: inset 0 0 0 100px color-mix(in srgb, currentColor 17%, transparent); background: none; }
+:root[data-desktop="gnome"] #topbar .tb-boot-msg { color: inherit; font-weight: 400; }
+:root[data-desktop="gnome"] #topbar .tb-boot-track { stroke: color-mix(in srgb, currentColor 25%, transparent); }
+
+/* ---- panel menus and popovers (gnome-shell _popovers.scss, _quick-settings.scss, _calendar.scss) ---- */
+:root[data-desktop="gnome"] .popover {
+	border: 1px solid var(--gn-shell-border); border-radius: 20px; padding: 6px;
+	background: var(--gn-shell-bg); color: var(--gn-shell-fg); box-shadow: var(--gn-shell-shadow);
+	-webkit-backdrop-filter: none; backdrop-filter: none;
+	font-family: var(--font-sans); font-size: 14.67px;
+	--color-fg: var(--gn-shell-fg); --color-ink: var(--gn-shell-fg);
+}
+/* A menu's rows (Menu.tsx): popup menu items. */
+:root[data-desktop="gnome"] [role="menu"].popover { min-width: 12em; padding: 6px; }
+:root[data-desktop="gnome"] [role="menu"].popover > div[aria-hidden="true"] { padding: 6px 12px 3px; font-size: 12px; font-weight: 700; color: var(--gn-dim-fg); }
+:root[data-desktop="gnome"] [role="menu"].popover > [role="menuitem"] {
+	min-height: 0; padding: 9px 12px; border-radius: 12px; color: var(--gn-shell-fg); font-size: 14.67px; gap: 9px;
+}
+:root[data-desktop="gnome"] [role="menu"].popover > [role="menuitem"] > span:first-child:empty,
+:root[data-desktop="gnome"] [role="menu"].popover > [role="menuitem"] > span:first-child:not(:has(*)) { display: none; }
+:root[data-desktop="gnome"] [role="menu"].popover > [role="menuitem"]:enabled:hover,
+:root[data-desktop="gnome"] [role="menu"].popover > [role="menuitem"]:focus-visible { background: var(--gn-shell-hover); color: var(--gn-shell-fg); }
+:root[data-desktop="gnome"] [role="menu"].popover > [role="menuitem"]:enabled:active { background: var(--gn-shell-active); }
+:root[data-desktop="gnome"] [role="menu"].popover > [role="menuitem"] > span:last-child:not(:first-child):not(.truncate) { color: var(--gn-dim-fg); font-size: 13px; }
+:root[data-desktop="gnome"] [role="menu"].popover > [role="separator"] { margin: 6px 12px; border-color: color-mix(in srgb, var(--gn-shell-fg) 10%, transparent); }
+
+/* Quick Settings (#gn-qs). */
+:root[data-desktop="gnome"] #gn-qs.popover { padding: 18px; border-radius: 36px; gap: 12px; }
+:root[data-desktop="gnome"] .gn-qs-top { display: flex; align-items: center; gap: 6px; }
+:root[data-desktop="gnome"] .gn-qs-state { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 6px; font-weight: 400; }
+:root[data-desktop="gnome"] .gn-qs-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+:root[data-desktop="gnome"] .gn-qs-state-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-desktop="gnome"] .gn-qs-state-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+:root[data-desktop="gnome"] .gn-qs-uptime { flex: none; color: var(--gn-dim-fg); font-size: 12px; font-variant-numeric: tabular-nums; }
+:root[data-desktop="gnome"] .gn-qs-round {
+	display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 999px;
+	background: var(--gn-qs-toggle); color: var(--gn-shell-fg); transition: background-color 100ms;
+}
+:root[data-desktop="gnome"] .gn-qs-round:hover { background: var(--gn-qs-toggle-hover); }
+:root[data-desktop="gnome"] .gn-qs-round[aria-expanded="true"] { background: var(--gn-accent-bg); color: #fff; }
+:root[data-desktop="gnome"] .gn-qs-round:focus-visible, :root[data-desktop="gnome"] .gn-qs-toggle:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gn-accent-bg) 80%, transparent); }
+:root[data-desktop="gnome"] .gn-qs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+:root[data-desktop="gnome"] .gn-qs-toggle,
+:root[data-desktop="gnome"] .gn-qs-applet > .tb-btn {
+	display: flex; align-items: center; justify-content: flex-start; gap: 12px; min-width: 0; width: 100%; height: auto; min-height: 48px;
+	padding: 0 18px; border-radius: 999px; background: var(--gn-qs-toggle); color: var(--gn-shell-fg);
+	font: 700 14.67px/1.2 var(--font-sans); text-align: left; transition: background-color 100ms;
+}
+:root[data-desktop="gnome"] .gn-qs-toggle:hover, :root[data-desktop="gnome"] .gn-qs-applet > .tb-btn:hover { background: var(--gn-qs-toggle-hover); }
+:root[data-desktop="gnome"] .gn-qs-toggle[aria-pressed="true"] { background: var(--gn-accent-bg); color: #fff; }
+:root[data-desktop="gnome"] .gn-qs-toggle[aria-pressed="true"]:hover { background: var(--gn-accent-bg-hover); }
+:root[data-desktop="gnome"] .gn-qs-toggle[aria-busy] { opacity: .6; }
+:root[data-desktop="gnome"] .gn-qs-toggle-text { display: flex; flex-direction: column; min-width: 0; }
+:root[data-desktop="gnome"] .gn-qs-toggle-title, :root[data-desktop="gnome"] .gn-qs-toggle-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-desktop="gnome"] .gn-qs-toggle-sub { font-size: 12px; font-weight: 400; }
+/* An applet's own item (components/applets/) as a quick toggle: its icon and meter, then its name. */
+:root[data-desktop="gnome"] .gn-qs-applet:empty { display: none; }
+:root[data-desktop="gnome"] .gn-qs-applet > .tb-btn { gap: 8px; }
+:root[data-desktop="gnome"] .gn-qs-applet > .tb-btn::after { content: var(--gn-name); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 4px; }
+:root[data-desktop="gnome"] .gn-qs-applet > .tb-btn.tb-wide { display: flex; }
+:root[data-desktop="gnome"] .gn-qs-applet > .tb-btn.tb-off { color: color-mix(in srgb, var(--gn-shell-fg) 64%, transparent); }
+:root[data-desktop="gnome"] .gn-qs-applet > .tb-btn[data-tone="warn"] { color: var(--gn-warning); }
+:root[data-desktop="gnome"] .gn-qs-applet > .tb-btn[data-tone="err"] { color: var(--gn-error); }
+:root[data-desktop="gnome"] .gn-qs-applet .tb-track { fill: color-mix(in srgb, currentColor 30%, transparent); }
+/* The power menu card (.quick-toggle-menu). */
+:root[data-desktop="gnome"] .gn-qs-card { display: flex; flex-direction: column; padding: 12px; border-radius: 24px; background: var(--gn-qs-toggle); }
+:root[data-desktop="gnome"][data-theme="light"] .gn-qs-card { background: #fff; box-shadow: 0 0 0 1px rgb(0 0 6 / 7%); }
+:root[data-desktop="gnome"] .gn-qs-card-head { display: flex; align-items: center; gap: 12px; padding: 6px 6px 12px; font-size: 20px; font-weight: 700; }
+:root[data-desktop="gnome"] .gn-qs-card-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; background: var(--gn-accent-bg); color: #fff; }
+:root[data-desktop="gnome"] .gn-menu-item {
+	display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-radius: 12px; color: inherit; text-align: left; font-weight: 400;
+}
+:root[data-desktop="gnome"] .gn-menu-item:hover, :root[data-desktop="gnome"] .gn-menu-item:focus-visible { outline: none; background: var(--gn-shell-hover); }
+:root[data-desktop="gnome"] .gn-menu-label { flex: 1; }
+:root[data-desktop="gnome"] .gn-menu-accel { color: var(--gn-dim-fg); font-size: 13px; }
+
+/* The date menu (#gn-date). */
+:root[data-desktop="gnome"] #gn-date.popover { padding: 12px; border-radius: 30px; }
+:root[data-desktop="gnome"] .gn-date-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; min-height: 360px; }
+:root[data-desktop="gnome"] .gn-messages { display: flex; flex-direction: column; min-width: 0; padding: 6px; border-right: 1px solid color-mix(in srgb, var(--gn-shell-fg) 10%, transparent); }
+:root[data-desktop="gnome"] .gn-messages-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--gn-dim-fg); font-size: 20px; font-weight: 700; }
+:root[data-desktop="gnome"] .gn-messages-empty > .gn-sym { opacity: .5; }
+:root[data-desktop="gnome"] .gn-message-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+:root[data-desktop="gnome"] .gn-message {
+	display: flex; gap: 12px; width: 100%; padding: 12px; border-radius: 16px; text-align: left;
+	background: color-mix(in srgb, var(--gn-shell-fg) 9%, var(--gn-shell-bg)); color: inherit; font-weight: 400;
+}
+:root[data-desktop="gnome"] .gn-message:hover { background: color-mix(in srgb, var(--gn-shell-fg) 14%, var(--gn-shell-bg)); }
+:root[data-desktop="gnome"] .gn-message-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; color: var(--gn-error); }
+:root[data-desktop="gnome"] .gn-message-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+:root[data-desktop="gnome"] .gn-message-head { display: flex; gap: 8px; align-items: baseline; }
+:root[data-desktop="gnome"] .gn-message-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+:root[data-desktop="gnome"] .gn-message-time { flex: none; color: var(--gn-dim-fg); font-size: 12px; }
+:root[data-desktop="gnome"] .gn-message-body { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; overflow-wrap: anywhere; }
+:root[data-desktop="gnome"] .gn-messages-foot { display: flex; justify-content: flex-end; padding-top: 12px; margin-top: auto; }
+:root[data-desktop="gnome"] .gn-pill-btn { padding: 6px 18px; border-radius: 999px; background: var(--gn-qs-toggle); color: inherit; font-weight: 700; }
+:root[data-desktop="gnome"] .gn-pill-btn:hover { background: var(--gn-qs-toggle-hover); }
+:root[data-desktop="gnome"] .gn-date-side { display: flex; flex-direction: column; gap: 6px; width: 300px; padding: 6px; }
+:root[data-desktop="gnome"] .gn-date-today { display: flex; flex-direction: column; padding: 6px 12px 12px; }
+:root[data-desktop="gnome"] .gn-date-weekday { font-size: 13px; font-weight: 700; color: var(--gn-dim-fg); }
+:root[data-desktop="gnome"] .gn-date-date { font-size: 20px; font-weight: 800; }
+:root[data-desktop="gnome"] .gn-calendar { padding: 6px; border-radius: 16px; background: color-mix(in srgb, var(--gn-shell-fg) 6%, var(--gn-shell-bg)); }
+:root[data-desktop="gnome"] .gn-cal-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 6px; }
+:root[data-desktop="gnome"] .gn-cal-nav { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; color: inherit; }
+:root[data-desktop="gnome"] .gn-cal-nav:hover, :root[data-desktop="gnome"] .gn-cal-month:hover { background: var(--gn-shell-hover); }
+:root[data-desktop="gnome"] .gn-cal-month { padding: 6px 12px; border-radius: 999px; color: inherit; font-weight: 700; }
+:root[data-desktop="gnome"] .gn-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; justify-items: center; }
+:root[data-desktop="gnome"] .gn-cal-weekday { padding: 4px 0; color: var(--gn-dim-fg); font-size: 11px; font-weight: 800; }
+:root[data-desktop="gnome"] .gn-cal-day { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+:root[data-desktop="gnome"] .gn-cal-day[data-weekend] { color: var(--gn-dim-fg); }
+:root[data-desktop="gnome"] .gn-cal-day[data-other] { opacity: .45; }
+:root[data-desktop="gnome"] .gn-cal-day[data-today] { background: var(--gn-accent-bg); color: #fff; font-weight: 800; opacity: 1; }
+@media (max-width: 639.98px) {
+	:root[data-desktop="gnome"] .gn-date-body { grid-template-columns: 1fr; min-height: 0; }
+	:root[data-desktop="gnome"] .gn-messages { border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--gn-shell-fg) 10%, transparent); min-height: 160px; }
+	:root[data-desktop="gnome"] .gn-date-side { width: auto; }
+}
+
+/* An applet's panel (components/applets/Applet.tsx AppletPanel) and the other bar popovers: a shell menu. */
+:root[data-desktop="gnome"] [data-tb-pop].popover:not(#gn-qs, #gn-date) { padding: 12px 6px; border-radius: 24px; }
+:root[data-desktop="gnome"] [data-tb-pop] [role="separator"] { border-color: color-mix(in srgb, var(--gn-shell-fg) 10%, transparent); }
+:root[data-desktop="gnome"] [data-tb-pop] .rounded-lg.bg-ink\/\[0\.08\] { border-radius: 999px; background: var(--gn-qs-toggle); }
+
+/* ---- the windows: libadwaita CSD windows (Window.tsx; HeaderBar.tsx) ------- */
+:root[data-desktop="gnome"] .wm-win {
+	border: 0; border-radius: 15px; background: var(--gn-window-bg); color: var(--gn-window-fg);
+	box-shadow: var(--wm-shadow); outline: 1px solid var(--gn-window-outline); outline-offset: -1px;
+}
+:root[data-desktop="gnome"] .wm-win[data-focused] { box-shadow: var(--wm-shadow-focus); }
+:root[data-desktop="gnome"] .wm-win[data-max] { border-radius: 0; box-shadow: none; outline: none; }
+:root[data-desktop="gnome"] .wm-win[data-frame="none"] { outline: none; }
+:root[data-desktop="gnome"] .wm-body { border-radius: 0 0 15px 15px; background: var(--gn-view-bg); }
+:root[data-desktop="gnome"] .wm-win[data-frame="none"] .wm-body { border-radius: 15px; }
+:root[data-desktop="gnome"] .wm-win[data-max] .wm-body { border-radius: 0; }
+/* The header bar (headerbar.titlebar: 46 px, its shade under it; backdrop: the window's colour, its content dimmed). */
+:root[data-desktop="gnome"] .gn-headerbar {
+	position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: center; flex: none;
+	height: var(--wm-title); padding: 6px 7px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default;
+	border-radius: 15px 15px 0 0; background: var(--gn-headerbar-bg); color: var(--gn-window-fg);
+	box-shadow: inset 0 -1px var(--gn-headerbar-shade);
+	font: 700 14.67px/1 var(--font-sans);
+	transition: background-color 200ms ease-out;
+}
+:root[data-desktop="gnome"] .gn-headerbar[data-backdrop] { background: var(--gn-headerbar-backdrop); }
+:root[data-desktop="gnome"] .gn-headerbar[data-backdrop] > * { opacity: .5; transition: opacity 200ms ease-out; }
+:root[data-desktop="gnome"] .wm-win[data-max] .gn-headerbar { border-radius: 0; }
+:root[data-desktop="gnome"] .gn-hb-title { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 12px; text-align: center; }
+:root[data-desktop="gnome"] .gn-hb-content { grid-column: 1 / 3; grid-row: 1; display: flex; align-items: center; min-width: 0; height: 100%; }
+:root[data-desktop="gnome"] .gn-hb-start { grid-column: 1; grid-row: 1; }
+:root[data-desktop="gnome"] .gn-hb-end { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: 0; height: 100%; }
+/* The window controls (windowcontrols > button: 24 px circles over a 34 px target). */
+:root[data-desktop="gnome"] .gn-wc-btn { display: grid; place-items: center; width: 34px; height: 34px; padding: 5px; border-radius: 999px; color: inherit; }
+:root[data-desktop="gnome"] .gn-wc-face { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); transition: background-color 200ms; }
+:root[data-desktop="gnome"] .gn-wc-btn:hover .gn-wc-face { background: color-mix(in srgb, currentColor 15%, transparent); }
+:root[data-desktop="gnome"] .gn-wc-btn:active .gn-wc-face { background: color-mix(in srgb, currentColor 30%, transparent); }
+:root[data-desktop="gnome"] .gn-wc-btn:focus-visible { outline: none; }
+:root[data-desktop="gnome"] .gn-wc-btn:focus-visible .gn-wc-face { outline: 2px solid color-mix(in srgb, var(--gn-accent) 50%, transparent); }
+/* Compact (Window.tsx compact): a slim bar. */
+:root[data-desktop="gnome"] .gn-headerbar.gn-hb-compact { grid-template-columns: minmax(0, 1fr) 0 auto; height: var(--wm-strip); padding: 2px 4px 2px 10px; border-radius: 0; }
+:root[data-desktop="gnome"] .gn-hb-compact .gn-hb-title { grid-column: 1 / 3; text-align: left; padding: 0; }
+:root[data-desktop="gnome"] .gn-hb-compact .gn-wc-btn { width: 32px; height: 32px; padding: 4px; }
+:root.kb[data-desktop="gnome"] .gn-hb-compact { display: none; }
+/* Ptyxis (HeaderBar.tsx: a window with tabs): the bars are the top bars of an
+   AdwToolbarView with top-bar-style raised (ptyxis-fullscreen-box.c), so the
+   header bar and the tab bar are inline (no shade of their own) and the last
+   one shown casts the raised bar's shadow over the content
+   (_toolbars.scss .top-bar.raised). The New Terminal button and the Main Menu
+   button: flat image buttons (_buttons.scss: 24 px + 2 x 5 px, 9 px radius). */
+:root[data-desktop="gnome"] .gn-headerbar[data-tabs], :root[data-desktop="gnome"] .gn-tabbar {
+	z-index: 1; box-shadow: 0 1px color-mix(in srgb, var(--gn-headerbar-shade) 50%, transparent), 0 2px 4px color-mix(in srgb, var(--gn-headerbar-shade) 50%, transparent);
+}
+:root[data-desktop="gnome"] .gn-headerbar[data-tabs]:has(+ .gn-tabbar .tab + .tab) { box-shadow: none; }
+:root[data-desktop="gnome"] .gn-hb-start { display: flex; align-items: center; gap: 6px; }
+:root[data-desktop="gnome"] .gn-hb-start > .tab-new, :root[data-desktop="gnome"] .gn-hb-btn {
+	display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 9px; background: none; color: inherit;
+	transition: background-color 200ms cubic-bezier(.25, .46, .45, .94), opacity .3s ease-out;
+}
+:root[data-desktop="gnome"] .gn-hb-btn { margin-right: 6px; }
+:root[data-desktop="gnome"] .gn-hb-start > .tab-new:hover, :root[data-desktop="gnome"] .gn-hb-btn:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+:root[data-desktop="gnome"] .gn-hb-start > .tab-new:active, :root[data-desktop="gnome"] .gn-hb-btn:active { background: color-mix(in srgb, currentColor 16%, transparent); }
+:root[data-desktop="gnome"] .gn-hb-start > .tab-new[data-off] { background: none; color: inherit; }
+/* The tab bar (_tab-view.scss, adw-tab-box.c, adw-tab.c): the header bar's
+   colours, 6 px above and below 34 px tabs (26 px + 2 x 4 px, 9 px radius),
+   5 px between them and at the ends, expanded to share the width (AdwTabBar
+   expand-tabs; at least AdwTab's 118 px, then it scrolls). Hover 7 %, pressed
+   16 %, selected 10 % (13 % hovered, 19 % pressed) of the text colour. A 1 px
+   separator (the border colour, 3 px short at both ends) between two tabs,
+   hidden next to a hovered or selected one. The title centred across the tab
+   in the body font, faded out where it runs under the close button; the close
+   button (24 px, round, flat) at the end, shown on hover and on the selected
+   tab. Shown only with more than one tab (Ptyxis). Backdrop: the header bar's
+   backdrop colour, its content at half opacity. */
+:root[data-desktop="gnome"] .gn-tabbar {
+	position: relative; display: flex; flex: none; padding: 0 1px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default;
+	background: var(--gn-headerbar-bg); color: var(--gn-window-fg); font: 400 14.67px/1 var(--font-sans);
+	transition: background-color 200ms ease-out;
+}
+:root[data-desktop="gnome"] .gn-tabbar[data-backdrop] { background: var(--gn-headerbar-backdrop); }
+:root[data-desktop="gnome"] .gn-tabbar[data-backdrop] > * { opacity: .5; transition: opacity 200ms ease-out; }
+:root[data-desktop="gnome"] .gn-tabbar:not(:has(.tab + .tab)) { display: none; }
+:root[data-desktop="gnome"] .gn-tabbar .tabs { flex: 1 1 auto; gap: 5px; height: 46px; padding: 6px 5px; }
+:root[data-desktop="gnome"] .gn-tabbar .tab {
+	position: relative; flex: 1 1 0; min-width: 118px; max-width: none; height: 34px; border-radius: 9px; opacity: 1;
+	background: none; color: inherit; transition: background-color 150ms ease-in-out;
+}
+:root[data-desktop="gnome"] .gn-tabbar .tab:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+:root[data-desktop="gnome"] .gn-tabbar .tab:active { background: color-mix(in srgb, currentColor 16%, transparent); }
+:root[data-desktop="gnome"] .gn-tabbar .tab[data-active] { background: color-mix(in srgb, currentColor 10%, transparent); }
+:root[data-desktop="gnome"] .gn-tabbar .tab[data-active]:hover { background: color-mix(in srgb, currentColor 13%, transparent); }
+:root[data-desktop="gnome"] .gn-tabbar .tab[data-active]:active { background: color-mix(in srgb, currentColor 19%, transparent); }
+:root[data-desktop="gnome"] .gn-tabbar .tab + .tab::before {
+	content: ""; position: absolute; top: 3px; bottom: 3px; left: -3px; width: 1px; pointer-events: none;
+	background: color-mix(in srgb, var(--gn-window-fg) 15%, transparent); transition: opacity 150ms ease-in-out;
+}
+:root[data-desktop="gnome"] .gn-tabbar .tab:is(:hover, [data-active])::before,
+:root[data-desktop="gnome"] .gn-tabbar .tab:is(:hover, [data-active]) + .tab::before { opacity: 0; }
+:root[data-desktop="gnome"] .gn-tabbar [role="tab"] { flex: 1 1 auto; justify-content: center; gap: 6px; padding: 0 8px; font: inherit; color: inherit; }
+:root[data-desktop="gnome"] .gn-tabbar .tab-label {
+	flex: 1 1 auto; text-align: center; text-overflow: clip;
+	-webkit-mask-image: linear-gradient(to left, transparent, #000 18px); mask-image: linear-gradient(to left, transparent, #000 18px);
+}
+:root[data-desktop="gnome"] .gn-tabbar .tab[data-closable]:is(:hover, [data-active]) .tab-label {
+	-webkit-mask-image: linear-gradient(to left, transparent 20px, #000 38px); mask-image: linear-gradient(to left, transparent 20px, #000 38px);
+}
+:root[data-desktop="gnome"] .gn-tabbar .tab[data-state="busy"] [role="tab"] { opacity: .6; }
+:root[data-desktop="gnome"] .gn-tabbar .tab-close {
+	position: absolute; top: 5px; right: 4px; width: 24px; height: 24px; margin: 0; border-radius: 99px; background: none; color: inherit;
+	opacity: 0; transition: opacity 150ms ease-in-out, background-color 200ms;
+}
+:root[data-desktop="gnome"] .gn-tabbar .tab:is(:hover, [data-active]) .tab-close { opacity: 1; }
+:root[data-desktop="gnome"] .gn-tabbar .tab-close:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+:root[data-desktop="gnome"] .gn-tabbar .tab-close:active { background: color-mix(in srgb, currentColor 16%, transparent); }
+@media (pointer: coarse) {
+	:root[data-desktop="gnome"] .gn-tabbar .tab-close { opacity: 1; }
+}
+/* The compact bar's tab strip (Tabs.tsx's own) as libadwaita's tab bar. */
+:root[data-desktop="gnome"] .gn-hb-content .tabs { gap: 4px; padding: 0; font-weight: 400; }
+:root[data-desktop="gnome"] .gn-hb-content .tabs > div { border-radius: 9px; color: var(--gn-window-fg); opacity: .75; }
+:root[data-desktop="gnome"] .gn-hb-content .tabs > div:hover { background: color-mix(in srgb, currentColor 7%, transparent); opacity: 1; }
+:root[data-desktop="gnome"] .gn-hb-content .tabs > div[data-active] { background: color-mix(in srgb, currentColor 10%, transparent); opacity: 1; }
+:root[data-desktop="gnome"] .gn-hb-content .tabs [role="tab"] { font: 400 13.5px/1 var(--font-sans); padding-inline: 12px; }
+:root[data-desktop="gnome"] .gn-hb-content .tabs > button { border-radius: 9px; color: var(--gn-window-fg); }
+:root[data-desktop="gnome"] .gn-hb-content .tabs > button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+/* Terminals: GNOME's terminal colours (Ptyxis/VTE's GNOME palette, libadwaita view colours). */
+:root[data-desktop="gnome"] #workspace .wterm {
+	--term-fg: #ffffff; --term-bg: #1d1d20; --term-cursor: #ffffff; --term-selection-bg: rgb(53 132 228 / 45%);
+	--term-color-0: #241f31; --term-color-1: #c01c28; --term-color-2: #2ec27e; --term-color-3: #f5c211;
+	--term-color-4: #1e78e4; --term-color-5: #9841bb; --term-color-6: #0ab9dc; --term-color-7: #c0bfbc;
+	--term-color-8: #5e5c64; --term-color-9: #ed333b; --term-color-10: #57e389; --term-color-11: #f8e45c;
+	--term-color-12: #51a1ff; --term-color-13: #c061cb; --term-color-14: #4fd2fd; --term-color-15: #f6f5f4;
+	scrollbar-color: rgb(255 255 255 / 25%) transparent;
+}
+:root[data-desktop="gnome"][data-term-theme="light"] #workspace .wterm {
+	--term-fg: rgb(0 0 6 / 80%); --term-bg: #ffffff; --term-cursor: #333338; --term-selection-bg: rgb(53 132 228 / 30%);
+	scrollbar-color: rgb(0 0 6 / 25%) transparent;
+}
+:root[data-desktop="gnome"][data-term-theme="dark"] .wm-body[data-app="terminal"] { background: #1d1d20; }
+:root[data-desktop="gnome"] #app:not(.compact) .wm-win:not([data-max]):has(> .wm-body[data-app="terminal"]) { background: var(--gn-window-bg); }
+:root[data-desktop="gnome"] #app:not(.compact) .wm-win:not([data-max]) > .wm-body[data-app="terminal"] { background: #1d1d20; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-desktop="gnome"][data-term-theme="light"] #app:not(.compact) .wm-win:not([data-max]) > .wm-body[data-app="terminal"] { background: #fff; }
+:root[data-desktop="gnome"] #app:not(.compact) .wm-win:not([data-max]) > .wm-body[data-app="terminal"] .wterm { background: var(--term-bg); }
+/* Where a moved window would snap: GNOME's tile preview, a flat accent tint. */
+:root[data-desktop="gnome"] .wm-snap { border: 0; border-radius: 15px; background: color-mix(in srgb, var(--gn-accent-bg) 25%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gn-accent-bg) 60%, transparent); }
+
+/* ---- the overview (Overview.tsx; gnome-shell _overview.scss, _window-picker.scss, _search-entry.scss) ---- */
+:root[data-desktop="gnome"] .gn-ov-bg { position: absolute; inset: 0; z-index: var(--z-wallpaper); pointer-events: none; background: var(--gn-system-base); opacity: 0; transition: opacity 250ms cubic-bezier(.25, .46, .45, .94); }
+:root[data-desktop="gnome"] .gn-ov-bg[data-show] { opacity: 1; }
+:root[data-desktop="gnome"] .gn-ws-card {
+	position: absolute; overflow: hidden; border-radius: 30px; background: #000;
+	box-shadow: 0 4px 16px 4px rgb(0 0 0 / 20%);
+	transition: left 250ms cubic-bezier(.25, .46, .45, .94), top 250ms cubic-bezier(.25, .46, .45, .94), width 250ms cubic-bezier(.25, .46, .45, .94), height 250ms cubic-bezier(.25, .46, .45, .94);
+}
+:root[data-desktop="gnome"] .gn-ws-card[data-view="apps"] { border-radius: 12px; }
+:root[data-desktop="gnome"] .gn-ws-card > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+:root[data-desktop="gnome"] .gn-ws-card > img { object-fit: cover; }
+:root[data-desktop="gnome"] .gn-ws-next > * { opacity: .5; }
+:root[data-desktop="gnome"][data-gn-overview] .wm-win[data-hidden]:not([data-fx="out"]) { visibility: visible; }
+:root[data-desktop="gnome"][data-gn-overview] .desk-widget,
+:root[data-desktop="gnome"][data-gn-overview] #workspace > .wp-credit { opacity: 0; transition: opacity 250ms; }
+:root[data-desktop="gnome"] #gn-overview { position: absolute; inset: 0; z-index: var(--z-resume); pointer-events: none; font-family: var(--font-sans); color: var(--gn-system-fg); }
+:root[data-desktop="gnome"] #gn-overview > * { pointer-events: auto; }
+:root[data-desktop="gnome"] .gn-ws-hit { position: absolute; border-radius: 30px; }
+:root[data-desktop="gnome"] .gn-search {
+	position: absolute; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 6px;
+	width: min(352px, calc(100vw - 32px)); height: 36px; padding: 0 9px 0 12px; border-radius: 999px;
+	background: #404045; color: var(--gn-system-fg); font: 400 14.67px/1 var(--font-sans); cursor: text;
+	transition: background-color 100ms;
+}
+:root[data-desktop="gnome"] .gn-search:hover { background: #4a4a50; }
+:root[data-desktop="gnome"] .gn-search:focus-within { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gn-accent-bg) 80%, transparent); }
+:root[data-desktop="gnome"] .gn-search > .gn-sym { opacity: .7; }
+:root[data-desktop="gnome"] .gn-search > input { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: inherit; outline: none; }
+:root[data-desktop="gnome"] .gn-search > input::placeholder { color: color-mix(in srgb, var(--gn-system-fg) 60%, transparent); }
+:root[data-desktop="gnome"] .gn-search > input::-webkit-search-cancel-button { display: none; }
+/* A window's preview chrome: the hit area, its app icon, its caption and close button. */
+:root[data-desktop="gnome"] .gn-preview { display: contents; }
+:root[data-desktop="gnome"] .gn-preview-hit { position: absolute; border-radius: 15px; background: none; transition: left 200ms, top 200ms, width 200ms, height 200ms; }
+:root[data-desktop="gnome"] .gn-preview-hit:focus-visible { outline: 3px solid color-mix(in srgb, var(--gn-accent-bg) 80%, transparent); outline-offset: 3px; }
+:root[data-desktop="gnome"] .gn-preview-icon { position: absolute; pointer-events: none; transition: left 200ms, top 200ms; filter: drop-shadow(0 2px 4px rgb(0 0 0 / 30%)); }
+:root[data-desktop="gnome"] .gn-app-icon { display: grid; place-items: center; border-radius: 22%; background: linear-gradient(135deg, #77767b, #3d3846); color: #fff; }
+:root[data-desktop="gnome"] .gn-app-icon > svg, :root[data-desktop="gnome"] .gn-app-icon > span, :root[data-desktop="gnome"] .gn-app-icon > img { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 30%)); }
+:root[data-desktop="gnome"] .gn-caption {
+	position: absolute; translate: -50% 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+	padding: 6px 12px; border: 1px solid rgb(255 255 255 / 10%); border-radius: 999px;
+	background: var(--gn-tooltip-bg); color: #fff; font: 400 14.67px/1.2 var(--font-sans);
+	opacity: 0; transition: opacity 200ms;
+}
+:root[data-desktop="gnome"] .gn-preview-close {
+	position: absolute; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px;
+	background: #3f3f46; color: #fff; box-shadow: 0 2px 4px rgb(0 0 0 / 20%);
+	opacity: 0; pointer-events: none; transition: opacity 200ms, background-color 100ms;
+}
+:root[data-desktop="gnome"] .gn-preview-close:hover { background: #505059; }
+:root[data-desktop="gnome"] .gn-preview[data-hover] .gn-caption, :root[data-desktop="gnome"] .gn-preview:focus-within .gn-caption { opacity: 1; }
+:root[data-desktop="gnome"] .gn-preview[data-hover] .gn-preview-close, :root[data-desktop="gnome"] .gn-preview:focus-within .gn-preview-close { opacity: 1; pointer-events: auto; }
+
+/* ---- the dash (Dash.tsx: the page's Dock, components/Dock.tsx; gnome-shell _dash.scss) ---- */
+:root[data-desktop="gnome"] #app:not(.compact) #dock {
+	position: absolute; left: 0; right: 0; bottom: 0; z-index: var(--z-resume); height: auto; padding: 0 0 12px;
+	pointer-events: none; translate: none; font-family: var(--font-sans);
+	animation: gn-dash-in 250ms cubic-bezier(.25, .46, .45, .94);
+}
+:root[data-desktop="gnome"][data-gn-overview="leaving"] #app:not(.compact) #dock { opacity: 0; translate: 0 100%; transition: opacity 250ms, translate 250ms cubic-bezier(.25, .46, .45, .94); }
+@keyframes gn-dash-in { from { opacity: 0; translate: 0 100%; } }
+:root[data-desktop="gnome"] #app:not(.compact) #dock > .dock-pill {
+	--dock-tile: calc(var(--gn-dash-icon, 64px) + 12px);
+	pointer-events: auto; gap: 0; padding: 12px 10px; border-radius: 28px; align-items: center; overflow: visible;
+}
+:root[data-desktop="gnome"] #dock .dock-pill::before { left: 0; right: 0; border: 0; border-radius: inherit; background: var(--gn-system-overlay); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-desktop="gnome"] #dock .dock-apps { gap: 0; align-items: center; order: 0; }
+:root[data-desktop="gnome"] #dock .dock-pill > :not(.dock-apps),
+:root[data-desktop="gnome"] #dock .dock-apps > *,
+:root[data-desktop="gnome"] #dock .dock-pill .dock-tile { transform: none; }
+:root[data-desktop="gnome"] #dock .dock-pill > .dock-sep { order: 1; }
+:root[data-desktop="gnome"] #dock .dock-pill > #dock-wayland { order: 2; }
+/* Show Apps at the end, after a separator. */
+:root[data-desktop="gnome"] #dock .dock-pill > #dock-launcher { order: 3; margin-left: 9px; }
+:root[data-desktop="gnome"] #dock #dock-launcher .dock-face > svg { display: none; }
+:root[data-desktop="gnome"] #dock #dock-launcher .dock-face::after {
+	content: ""; width: 50%; height: 50%; background: currentColor;
+	-webkit-mask: url("./assets/icons/view-app-grid-symbolic.svg") center / contain no-repeat; mask: url("./assets/icons/view-app-grid-symbolic.svg") center / contain no-repeat;
+}
+:root[data-desktop="gnome"] #dock .dock-pill > #dock-launcher::before {
+	content: ""; position: absolute; left: -5px; top: 15%; bottom: 15%; width: 1px; background: rgb(250 250 251 / 10%);
+}
+:root[data-desktop="gnome"] #dock .dock-tile { width: var(--dock-tile); height: var(--dock-tile); margin: 0 2px; color: var(--gn-system-fg); }
+:root[data-desktop="gnome"] #dock .dock-face {
+	width: var(--dock-tile); height: var(--dock-tile); padding: 6px; border: 0; border-radius: 16px; background: none; box-shadow: none;
+	transition: background-color 100ms;
+}
+:root[data-desktop="gnome"] #dock .dock-tile:hover .dock-face { background: var(--gn-dash-hover); border: 0; box-shadow: none; }
+:root[data-desktop="gnome"] #dock .dock-tile:active .dock-face { background: var(--gn-dash-active); transform: none; }
+:root[data-desktop="gnome"] #dock .dock-tile[aria-pressed="true"] .dock-face,
+:root[data-desktop="gnome"] #dock .dock-tile[aria-expanded="true"] .dock-face { background: #4c4c50; border: 0; box-shadow: none; }
+:root[data-desktop="gnome"] #dock .dock-face > svg { width: 50%; height: 50%; filter: none; }
+:root[data-desktop="gnome"] #dock .dock-disc { width: 100%; height: 100%; border-radius: 22%; color: #fff; }
+:root[data-desktop="gnome"] #dock .dock-disc > :is(svg, img) { width: 55%; height: 55%; }
+:root[data-desktop="gnome"] #dock .dock-disc > span { font-size: calc(var(--gn-dash-icon, 64px) * .45) !important; }
+:root[data-desktop="gnome"] #dock .dock-face > span:not(.dock-disc, .dock-fan) { font-size: calc(var(--gn-dash-icon, 64px) * .45) !important; }
+:root[data-desktop="gnome"] #dock .dock-fan > span { border-radius: 22%; }
+:root[data-desktop="gnome"] #dock .dock-dot { bottom: -9px; width: 5px; height: 5px; margin-left: -2.5px; background: var(--gn-system-fg); box-shadow: none; }
+:root[data-desktop="gnome"] #dock .dock-dot[data-dot="dim"] { background: rgb(250 250 251 / 50%); }
+:root[data-desktop="gnome"] #dock .dock-sep { width: 1px; height: auto; align-self: stretch; margin: 8px 4px; background: rgb(250 250 251 / 10%); box-shadow: none; }
+:root[data-desktop="gnome"] #dock .dock-tile:focus-visible .dock-face { outline: 2px solid color-mix(in srgb, var(--gn-accent-bg) 80%, transparent); outline-offset: -2px; }
+:root[data-desktop="gnome"] #dock > .wp-credit { color: rgb(250 250 251 / 50%); }
+/* A tile's label (useDockLabel): the dash's label, a tooltip. */
+:root[data-desktop="gnome"] #dock-label {
+	padding: 6px 12px; border: 1px solid rgb(255 255 255 / 10%); border-radius: 999px;
+	background: var(--gn-tooltip-bg); color: #fff; box-shadow: none; font: 400 14.67px/1.2 var(--font-sans);
+}
+:root[data-desktop="gnome"] #dock-label > span + span { color: rgb(255 255 255 / 60%); }
+/* A pinned group's stack (DockStack.tsx): a shell menu. */
+:root[data-desktop="gnome"] #dock-stack { font-family: var(--font-sans); }
+
+/* ---- the app grid (the page's launcher, Launcher.tsx; gnome-shell _app-grid.scss) ---- */
+:root[data-desktop="gnome"] #launcher {
+	top: calc(var(--st) + var(--tb-h)); bottom: calc(var(--gn-dash-icon, 64px) + 48px);
+	padding-top: 12px; padding-bottom: 0;
+	background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;
+	font-family: var(--font-sans); color: var(--gn-system-fg);
+	--color-ink: #fafafb; --color-fg: #fafafb; --color-bg: #222226;
+}
+:root[data-desktop="gnome"] #app.compact ~ #launcher { bottom: calc(var(--dock-h) + var(--sb)); }
+:root[data-desktop="gnome"] #launcher > label:first-child { width: min(352px, calc(100% - 32px)); margin-bottom: 0; }
+:root[data-desktop="gnome"] #launcher > label:first-child > input {
+	height: 36px; padding-left: 36px; border: 0; border-radius: 999px; background: #404045; color: #fafafb;
+	font: 400 14.67px/1 var(--font-sans);
+}
+:root[data-desktop="gnome"] #launcher > label:first-child > input:hover { background: #4a4a50; }
+:root[data-desktop="gnome"] #launcher > label:first-child > input:focus { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gn-accent-bg) 80%, transparent); }
+:root[data-desktop="gnome"] #launcher > label:first-child > svg { left: 12px; color: rgb(250 250 251 / 70%); }
+/* The grid starts under the small workspace card (Overview.tsx: 15 % of the height, the spacing round it). */
+:root[data-desktop="gnome"] #launcher > div[data-backdrop]:not([class*="absolute"]) { margin-top: calc((100dvh - var(--st) - var(--tb-h)) * .19); padding-top: 12px; }
+:root[data-desktop="gnome"] #launcher-grid { max-width: min(100%, 1100px) !important; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)) !important; gap: 12px !important; margin-top: 0 !important; }
+:root[data-desktop="gnome"] #launcher [role="option"] {
+	gap: 6px; padding: 12px; border-radius: 24px; background: none; transition: background-color 100ms;
+}
+:root[data-desktop="gnome"] #launcher [role="option"]:hover { background: var(--gn-tile-hover); }
+:root[data-desktop="gnome"] #launcher [role="option"]:active { background: var(--gn-tile-active); }
+:root[data-desktop="gnome"] #launcher [role="option"][aria-selected="true"] { background: var(--gn-tile-hover); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gn-accent-bg) 80%, transparent); }
+:root[data-desktop="gnome"] #launcher [role="option"] > span:first-child { width: 96px; height: 96px; font-size: 44px; box-shadow: 0 1px 2px rgb(0 0 0 / 25%), 0 2px 6px rgb(0 0 0 / 15%); scale: 1 !important; }
+:root[data-desktop="gnome"] #launcher [role="option"] > span:nth-child(2) { color: #fafafb; font-size: 14.67px; text-shadow: none; }
+:root[data-desktop="gnome"] #launcher [role="option"] > span:nth-child(3) { width: 5px; height: 5px; margin-top: -2px; }
+/* A folder's face: GNOME's folder, a rounded square of its first apps' icons. */
+:root[data-desktop="gnome"] #launcher [data-face] {
+	display: grid; grid-template-columns: repeat(2, 1fr); grid-auto-rows: 1fr; gap: 8px; place-items: center;
+	width: 96px; height: 96px; padding: 12px; border-radius: 24px; background: var(--gn-folder-bg); scale: 1 !important;
+}
+:root[data-desktop="gnome"] #launcher [role="option"]:hover [data-face] { background: var(--gn-folder-hover); }
+:root[data-desktop="gnome"] #launcher [data-face] > span {
+	position: static; width: 100%; height: 100%; font-size: 15px; border-radius: 22%; transform: none !important; box-shadow: none; order: var(--o, 0);
+}
+:root[data-desktop="gnome"] #launcher [data-face] > span:last-child { --o: -1; }
+/* An open folder: the folder dialog (.app-folder-dialog): its title in it, its apps on the dialog. */
+:root[data-desktop="gnome"] #launcher > div[data-backdrop][class*="absolute"] { background: rgb(0 0 0 / 30%); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-desktop="gnome"] #launcher > div[data-backdrop][class*="absolute"] > div[data-backdrop] {
+	max-width: min(720px, calc(100vw - 32px)); padding: 24px; border-radius: 64px; background: var(--gn-system-overlay);
+	box-shadow: inset 0 0 0 1px rgb(250 250 251 / 10%);
+}
+:root[data-desktop="gnome"] #launcher > div[data-backdrop][class*="absolute"] h2 { justify-content: center; margin: 12px 0 18px; font-size: 26.6px; font-weight: 800; text-shadow: none; color: #fafafb; }
+:root[data-desktop="gnome"] #launcher > div[data-backdrop][class*="absolute"] h2 > span { display: none; }
+:root[data-desktop="gnome"] #launcher > div[data-backdrop][class*="absolute"] h2 + div { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-desktop="gnome"] #launcher-folder { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)) !important; gap: 12px !important; }
+/* The line under the grid (the selected app, the keys): quiet, the page's keys. */
+:root[data-desktop="gnome"] #launcher > p[aria-live] { color: rgb(250 250 251 / 60%); }
+:root[data-desktop="gnome"] #launcher kbd { border-color: rgb(250 250 251 / 20%); }
+
+/* ---- the page's controls, dialogs, toast and HUD (libadwaita) --------------- */
+:root[data-desktop="gnome"] .btn {
+	height: auto; min-height: 34px; padding: 5px 10px; border: 0; border-radius: 9px;
+	background: color-mix(in srgb, currentColor 10%, transparent); color: var(--color-fg); font: 700 14.67px/1.2 var(--font-sans);
+}
+:root[data-desktop="gnome"] .btn:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+:root[data-desktop="gnome"] .btn:active { background: color-mix(in srgb, currentColor 30%, transparent); }
+:root[data-desktop="gnome"] .btn-primary { background: var(--gn-accent-bg); color: #fff; }
+:root[data-desktop="gnome"] .btn-primary:hover { background: var(--gn-accent-bg-hover); }
+:root[data-desktop="gnome"] .btn-primary:active { background: #2a7ad9; }
+:root[data-desktop="gnome"] .btn-danger { background: var(--gn-destructive-bg); color: #fff; }
+:root[data-desktop="gnome"] .btn-danger:hover { background: color-mix(in srgb, var(--gn-destructive-bg) 90%, #fff); }
+:root[data-desktop="gnome"] .btn-sm { min-height: 28px; padding: 3px 10px; font-size: 13px; }
+:root[data-desktop="gnome"] .btn:focus-visible, :root[data-desktop="gnome"] .field:focus-visible { outline: 2px solid color-mix(in srgb, var(--gn-accent) 50%, transparent); outline-offset: -2px; box-shadow: none; }
+:root[data-desktop="gnome"] .field {
+	border: 0; border-radius: 9px; background: color-mix(in srgb, currentColor 10%, transparent); font-family: var(--font-sans);
+}
+:root[data-desktop="gnome"] .field:hover { background: color-mix(in srgb, currentColor 13%, transparent); }
+:root[data-desktop="gnome"] :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--gn-accent-bg); }
+/* Alert dialogs (Dialog.tsx; libadwaita AdwAlertDialog: 18 px corners, the heading, the body, wide buttons). */
+:root[data-desktop="gnome"] .alert {
+	border: 0; border-radius: 18px; padding: 32px 24px 24px; background: var(--gn-dialog-bg); color: var(--gn-window-fg);
+	box-shadow: 0 1px 5px 1px rgb(0 0 0 / 9%), 0 2px 14px 3px rgb(0 0 0 / 5%), 0 0 0 1px rgb(0 0 6 / 5%);
+	font: 400 14.67px/1.4 var(--font-sans); width: min(372px, calc(100vw - 32px));
+}
+:root[data-desktop="gnome"] .alert-wide { width: min(420px, calc(100vw - 32px)); }
+:root[data-desktop="gnome"] .alert-sheet { width: min(520px, calc(100vw - 24px)); }
+:root[data-desktop="gnome"] .alert > svg:first-child { display: none; }
+:root[data-desktop="gnome"] .alert-title { margin-top: 0; font-size: 20px; font-weight: 800; line-height: 1.25; }
+:root[data-desktop="gnome"] .alert-msg { margin-top: 10px; font-size: 14.67px; color: var(--gn-window-fg); }
+:root[data-desktop="gnome"] .alert-hint { font-size: 13px; color: var(--gn-dim-fg); }
+:root[data-desktop="gnome"] .alert-actions { gap: 12px; margin-top: 24px; }
+:root[data-desktop="gnome"] .btn-alert { min-height: 44px; padding: 10px 20px; border-radius: 12px; }
+:root[data-desktop="gnome"] .alert-detail { border: 0; border-radius: 9px; background: color-mix(in srgb, currentColor 8%, transparent); }
+:root[data-desktop="gnome"] dialog.alert::backdrop { background: var(--alert-dim); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* The toast: GNOME's notification banner, at the top in the middle (_notifications.scss: 34em, 16 px corners). */
+:root[data-desktop="gnome"] .toast {
+	top: calc(var(--st) + var(--tb-space) + 6px); right: auto; left: 50%; translate: -50% -6px;
+	width: min(34em, calc(100vw - 24px)); max-width: none; padding: 12px 12px 12px 14px; gap: 12px;
+	border: 1px solid var(--gn-shell-border); border-radius: 16px;
+	background: var(--gn-shell-bg); color: var(--gn-shell-fg); box-shadow: var(--gn-shell-shadow);
+	font: 400 14.67px/1.35 var(--font-sans);
+}
+:root[data-desktop="gnome"] .toast[data-show] { translate: -50% 0; }
+@media (max-width: 639.98px) { :root[data-desktop="gnome"] .toast { transform: none; } }
+:root[data-desktop="gnome"] .toast > svg:first-child { display: none; }
+:root[data-desktop="gnome"] .toast .btn { background: var(--gn-qs-toggle); border-radius: 999px; color: var(--gn-shell-fg); }
+/* The shortcuts HUD (KeysHud.tsx): a shell modal. */
+:root[data-desktop="gnome"] .hud-panel {
+	border: 1px solid var(--gn-shell-border); border-radius: 30px; background: var(--gn-shell-bg); color: var(--gn-shell-fg);
+	-webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--hud-shadow); font-family: var(--font-sans);
+	--color-fg: var(--gn-shell-fg);
+}
+:root[data-desktop="gnome"] .hud-sheet { border-radius: 24px; }
+:root[data-desktop="gnome"] .hud-item { border-radius: 12px; }
+:root[data-desktop="gnome"] .kc { border-radius: calc(var(--kp) * .2); }
+
+/* ---- the system apps (AppShell.tsx: Settings, System) as libadwaita's split views ---- */
+:root[data-desktop="gnome"] .kw-app { color: var(--gn-window-fg); }
+:root[data-desktop="gnome"] .kw-app > div { background: var(--gn-window-bg); }
+:root[data-desktop="gnome"] .kw-app .tabs[aria-orientation="vertical"] {
+	width: 220px; padding: 6px; gap: 2px; border-right: 1px solid var(--gn-sidebar-border); background: var(--gn-sidebar-bg);
+}
+:root[data-desktop="gnome"] .kw-app .tabs[aria-orientation="vertical"] > [role="tab"] {
+	height: auto; min-height: 40px; padding: 0 12px; border-radius: 9px; gap: 12px; color: var(--gn-window-fg); font: 400 14.67px/1.2 var(--font-sans);
+}
+:root[data-desktop="gnome"] .kw-app .tabs[aria-orientation="vertical"] > [role="tab"]:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+:root[data-desktop="gnome"] .kw-app .tabs[aria-orientation="vertical"] > [role="tab"][aria-selected="true"] { background: color-mix(in srgb, currentColor 10%, transparent); font-weight: 400; }
+:root[data-desktop="gnome"] .kw-app .tabs[aria-orientation="horizontal"] { border-bottom: 1px solid var(--gn-headerbar-shade); background: var(--gn-headerbar-bg); }
+:root[data-desktop="gnome"] .kw-app .tabs[aria-orientation="horizontal"] > [role="tab"] { border: 0; border-radius: 999px; font-family: var(--font-sans); }
+:root[data-desktop="gnome"] .kw-app .tabs[aria-orientation="horizontal"] > [role="tab"][aria-selected="true"] { background: color-mix(in srgb, currentColor 10%, transparent); color: var(--gn-window-fg); }
+:root[data-desktop="gnome"] .kw-app section[data-pane] { font-size: 14px; }
+:root[data-desktop="gnome"] .kw-app section[data-pane] > h2 { font-size: 26.6px; font-weight: 800; letter-spacing: 0; }
+:root[data-desktop="gnome"] .kw-app section[data-pane] h3 { font-size: 14.67px; font-weight: 700; color: var(--gn-window-fg); }
+:root[data-desktop="gnome"] .kw-app section[data-pane] h3 > span { display: none; }
+:root[data-desktop="gnome"] .kw-app :is(pre, code, kbd, .font-mono .font-mono, [data-log]) { font-family: var(--font-mono); }
+/* A narrow window (SplitView.tsx collapsed) as AdwOverlaySplitView collapsed
+   (adw-overlay-split-view.c, _drawing.scss, _sidebars.scss): a header bar
+   over the content with the sidebar's toggle (sidebar-show, a flat 34 px
+   button, 9 px radius) and the page's title, bold and centred; the sidebar
+   an overlay pane in the window's colours, 280 px at most (the whole width
+   under it), sliding in on the spring (damping 1, mass .5, stiffness 500:
+   about .25 s), the content under it dimmed by the shade colour and the
+   pane's 56 px shadow on it. The pane has its own header bar with the app's
+   name, and the sidebar's rows. */
+:root[data-desktop="gnome"] .split-view {
+	--split-w: min(280px, 100%); --split-dur: .25s; --split-ease: cubic-bezier(.3, 0, .2, 1);
+	--split-scrim: rgb(0 0 6 / 25%);
+}
+:root[data-desktop="gnome"][data-theme="light"] .split-view { --split-scrim: rgb(0 0 6 / 7%); }
+:root[data-desktop="gnome"] :is(.split-header, .split-sidebar-head) {
+	height: 47px; padding: 6px 7px; border: 0; background: var(--gn-headerbar-bg); color: var(--gn-window-fg);
+	box-shadow: inset 0 -1px var(--gn-headerbar-shade); font: 700 14.67px/1 var(--font-sans);
+}
+:root[data-desktop="gnome"] .split-sidebar-head { justify-content: center; }
+:root[data-desktop="gnome"] .split-title { margin-right: 40px; font: inherit; letter-spacing: 0; text-align: center; }
+:root[data-desktop="gnome"] .split-menu {
+	width: 34px; min-width: 34px; height: 34px; border-radius: 9px; color: inherit;
+	transition: background-color 200ms cubic-bezier(.25, .46, .45, .94);
+}
+:root[data-desktop="gnome"] .split-menu:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+:root[data-desktop="gnome"] .split-menu:active, :root[data-desktop="gnome"] .split-menu[aria-expanded="true"] { background: color-mix(in srgb, currentColor 16%, transparent); }
+:root[data-desktop="gnome"] .split-menu-icon {
+	width: 16px; height: 16px; background-color: currentColor;
+	-webkit-mask: url("./assets/icons/sidebar-show-symbolic.svg") center / contain no-repeat; mask: url("./assets/icons/sidebar-show-symbolic.svg") center / contain no-repeat;
+}
+:root[data-desktop="gnome"] .split-menu-icon > svg { display: none; }
+:root[data-desktop="gnome"] .split-menu-dot { top: 6px; right: 6px; box-shadow: none; }
+:root[data-desktop="gnome"] .split-view[data-collapsed] > .split-main > .split-sidebar { border: 0; background: var(--gn-window-bg); color: var(--gn-window-fg); }
+:root[data-desktop="gnome"] .split-view[data-collapsed] > .split-main > .split-sidebar::after {
+	content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 56px; pointer-events: none; opacity: 0; transition: opacity var(--split-dur);
+	--shade: rgb(0 0 6 / 25%);
+	background-image:
+		linear-gradient(to right, color-mix(in srgb, var(--shade) 70%, transparent), color-mix(in srgb, var(--shade) 14%, transparent) 40px, transparent 56px),
+		linear-gradient(to right, color-mix(in srgb, var(--shade) 40%, transparent), color-mix(in srgb, var(--shade) 14%, transparent) 7px, transparent 24px);
+}
+:root[data-desktop="gnome"][data-theme="light"] .split-view[data-collapsed] > .split-main > .split-sidebar::after { --shade: rgb(0 0 6 / 7%); }
+:root[data-desktop="gnome"] .split-view:is([data-open], [data-dragging]) > .split-main > .split-sidebar { box-shadow: none; }
+:root[data-desktop="gnome"] .split-view:is([data-open], [data-dragging]) > .split-main > .split-sidebar::after { opacity: 1; }
+:root[data-desktop="gnome"] .split-view[data-collapsed] .split-sidebar > .tabs { width: auto; padding: 6px; border: 0; background: none; }
+@media (pointer: coarse) {
+	:root[data-desktop="gnome"] .split-menu { width: var(--hit); min-width: var(--hit); height: var(--hit); }
+	:root[data-desktop="gnome"] .split-title { margin-right: calc(var(--hit) + 6px); }
+	:root[data-desktop="gnome"] .split-view[data-collapsed] .split-sidebar > .tabs > [role="tab"] { min-height: 44px; }
+}
+
+/* ---- compact mode (phones, narrow windows): the page's lower bar as GNOME's dash ---- */
+:root[data-desktop="gnome"] #app.compact #topbar.gn-panel { grid-template-columns: auto 1fr auto; }
+:root[data-desktop="gnome"] #app.compact .gn-panel-center { justify-content: center; }
+:root[data-desktop="gnome"] #app.compact .tb-boot-detail { display: none; }
+:root[data-desktop="gnome"] #app.compact #dock > .dock-pill::before { background: var(--gn-system-overlay); border: 0; box-shadow: none; }
+:root[data-desktop="gnome"] #app.compact #dock .dock-face { border: 0; border-radius: 12px; background: none; box-shadow: none; }
+:root[data-desktop="gnome"] #app.compact #dock .dock-tile { color: var(--gn-system-fg); }
+:root[data-desktop="gnome"] #app.compact #dock .dock-tile[aria-pressed="true"] .dock-face { background: #4c4c50; }
+:root[data-desktop="gnome"] #app.compact #dock .dock-disc { border-radius: 22%; color: #fff; }
+:root[data-desktop="gnome"] #app.compact #dock .dock-dot { background: var(--gn-system-fg); box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+	:root[data-desktop="gnome"] :is(#topbar.gn-panel, .gn-ov-bg, .gn-ws-card, .gn-preview-hit, .gn-preview-icon, .gn-ws-dots > i) { transition: none; }
+	:root[data-desktop="gnome"] #app:not(.compact) #dock { animation: none; }
+}

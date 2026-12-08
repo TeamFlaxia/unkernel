@@ -8,7 +8,12 @@
 # the next boot would be systemd's, which does not come up here), else
 # /sbin/init.
 #
-#   1. devtmpfs, proc, sysfs and a tmpfs on /run;
+#   1. devtmpfs, proc, sysfs and a tmpfs on /run; address-space layout
+#      randomisation (ASLR) off, kernel.randomize_va_space 0, unless
+#      kw.aslr=1 turns it on (2, Linux's default): a program then maps at
+#      the same addresses in every run, so kwemu reuses the code an earlier
+#      process of it compiled, and its speed no longer depends on where a
+#      run's layout puts its hot pages in kwemu's direct-mapped data TLB;
 #   2. /data: the data disk (ext4 labelled kwdata), if the host attached one,
 #      its file system grown to the device (kwbox growfs);
 #   3. the distro: the block device labelled kwroot (erofs or ext4), mounted
@@ -68,14 +73,23 @@ base_shell() {
 	exec /bin/busybox init
 }
 
-mode=
+mode= aslr=0
 for a in $(cat /proc/cmdline); do
-	case $a in kw.root=*) mode=${a#kw.root=} ;; esac
+	case $a in
+	kw.root=*) mode=${a#kw.root=} ;;
+	kw.aslr=*) aslr=${a#kw.aslr=} ;;
+	esac
 done
 case $mode in
 '' | initramfs | base) ;;
 *) say "kw-overlay: ignoring kw.root=$mode (known: initramfs, base)"; mode= ;;
 esac
+case $aslr in
+0) ;;
+1) aslr=2 ;;
+*) say "kw-aslr: ignoring kw.aslr=$aslr (known: 0, 1); randomisation stays off"; aslr=0 ;;
+esac
+echo $aslr > /proc/sys/kernel/randomize_va_space
 
 # bylabel LABEL: the block device whose ext4 or erofs volume label is LABEL,
 # in $found, and which of the two in $ft. Not findfs or blkid: busybox tries

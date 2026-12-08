@@ -27,8 +27,12 @@
 // guest when it changes (KernelInstance.updateDisplaySize(): a hotplug);
 // kwfb takes it at the next first open.
 
+import { getSimd } from "./simd.ts";
+
 /** DRM fourcc of XRGB8888 ("XR24"): 32-bit pixels, little endian B, G, R, X. */
 export const FOURCC_XRGB8888 = 0x34325258;
+/** DRM fourcc AR24, with straight alpha in the high byte. */
+export const FOURCC_ARGB8888 = 0x34325241;
 const ENODEV = 19;
 
 export interface DisplayMode {
@@ -36,7 +40,7 @@ export interface DisplayMode {
 	height: number;
 	/** Bytes per row. */
 	stride: number;
-	/** DRM fourcc; only FOURCC_XRGB8888 so far. */
+	/** DRM fourcc; FOURCC_XRGB8888 or FOURCC_ARGB8888. */
 	format: number;
 }
 
@@ -45,7 +49,7 @@ export interface DisplaySource {
 	mode: DisplayMode;
 	/**
 	 * `mode.height` rows of `mode.stride` bytes (the last may be just
-	 * `width * 4`), XRGB8888; read at once. Null for a picture that is not
+	 * `width * 4`), in mode.format; read at once. Null for a picture that is not
 	 * in this thread's memory: a virtio-gpu 3D resource, a GL texture where
 	 * the renderer runs (GlHost presents it; KernelHandle.frame() reads it
 	 * back there).
@@ -196,7 +200,7 @@ export class DisplayHost {
 				const addr = Number(pixels);
 				if (addr) {
 					const mode = { width: width >>> 0, height: height >>> 0, stride: stride >>> 0, format: format >>> 0 };
-					if (mode.format !== FOURCC_XRGB8888 || mode.stride < mode.width * 4 || addr % 4 ||
+					if ((mode.format !== FOURCC_XRGB8888 && mode.format !== FOURCC_ARGB8888) || mode.stride < mode.width * 4 || addr % 4 ||
 						addr + mode.stride * mode.height > this.#memory().buffer.byteLength) {
 						this.#log(`[display] unusable framebuffer at 0x${addr.toString(16)}: ${JSON.stringify(mode)}`);
 						return 0;
@@ -237,7 +241,7 @@ export class DisplayHost {
 
 	/**
 	 * The pixels shown, in place (no copy): `mode.height` rows of
-	 * `mode.stride` bytes, XRGB8888 (kwfb's in the guest's memory, or the
+	 * `mode.stride` bytes in mode.format (kwfb's in the guest's memory, or the
 	 * scanout's host copy). Null while nothing is shown. Valid only until
 	 * the kernel runs again (the program may close the device and the
 	 * kernel reuse the memory), so read it at once and do not keep it.
@@ -250,7 +254,7 @@ export class DisplayHost {
 	}
 
 	/**
-	 * Copy the current frame as RGBA (alpha 255), e.g. for
+	 * Copy the current frame as RGBA (opaque for XRGB), e.g. for
 	 * `new ImageData(frame.data, frame.width)`. `out` is reused when it has
 	 * the right size. Null while detached.
 	 */
@@ -258,41 +262,58 @@ export class DisplayHost {
 		const m = this.mode;
 		const px = this.pixels();
 		if (!m || !px) return null;
-		const { width, height, stride } = m;
-		const data = out && out.length === width * height * 4 ? out : new Uint8ClampedArray(width * height * 4);
-		const dst = new Uint32Array(data.buffer, data.byteOffset, width * height);
-		// Typed arrays use the platform byte order, which is little endian on
-		// every engine that runs this kernel: XRGB8888 reads as 0xXXRRGGBB,
-		// RGBA is written as 0xAABBGGRR. Rows start 4-byte aligned (kwfb's
-		// address and the host copy's offsets are multiples of 4).
-		for (let y = 0; y < height; y++) {
-			const src = new Uint32Array(px.buffer, px.byteOffset + y * stride, width);
-			const o = y * width;
-			for (let x = 0; x < width; x++) {
-				const p = src[x]!;
-				dst[o + x] = 0xff000000 | ((p & 0xff) << 16) | (p & 0xff00) | ((p >>> 16) & 0xff);
-			}
-		}
-		return { width, height, data };
+		const { width, height, format, stride } = m;
+		return { width, height, data: xrgbToRgba(px, width, height, out, format, stride) };
 	}
 }
 
 /**
- * Convert packed XRGB8888 rows (`width * 4` bytes each, as worker mode
- * sends frames) to RGBA with alpha 255. `out` is reused when it has the
- * right size.
+ * Convert a kwfb or scanout frame to straight RGBA for ImageData.
+ * Older callers supply packed XRGB rows, whose unused bits must stay opaque.
  */
-export function xrgbToRgba(src: Uint8Array, width: number, height: number, out?: Uint8ClampedArray): Uint8ClampedArray {
+export function xrgbToRgba(src: Uint8Array, width: number, height: number, out?: Uint8ClampedArray,
+	format = FOURCC_XRGB8888, stride = width * 4): Uint8ClampedArray {
 	const n = width * height;
 	const data = out && out.length === n * 4 ? out : new Uint8ClampedArray(n * 4);
 	const dst = new Uint32Array(data.buffer, data.byteOffset, n);
-	// Little endian, as in readRGBA(): 0xXXRRGGBB in, 0xAABBGGRR out.
-	const s = new Uint32Array(src.buffer, src.byteOffset, n);
-	for (let i = 0; i < n; i++) {
-		const p = s[i]!;
-		dst[i] = 0xff000000 | ((p & 0xff) << 16) | (p & 0xff00) | ((p >>> 16) & 0xff);
+	// Little endian, with 4-byte aligned rows: 0xAARRGGBB in, 0xAABBGGRR out.
+	const rowStride = stride / 4;
+	const packed = rowStride === width;
+	const pixels = new Uint32Array(src.buffer, src.byteOffset, n ? (height - 1) * rowStride + width : 0);
+	const opaque = format === FOURCC_ARGB8888 ? 0 : 0xff000000;
+	const rows = packed ? 1 : height;
+	const columns = packed ? n : width;
+	for (let y = 0; y < rows; y++) {
+		const sourceRow = y * rowStride;
+		const destRow = y * width;
+		const start = packed ? simdToRgba(pixels, dst, opaque) : 0;
+		for (let x = start; x < columns; x++) {
+			const p = pixels[sourceRow + x]!;
+			dst[destRow + x] = opaque | (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >>> 16) & 0xff);
+		}
 	}
 	return data;
+}
+
+/**
+ * Convert the leading whole 16-byte vectors with the SIMD module and return
+ * the number of pixels done: 0 for small frames, aliased input and output
+ * (the scalar loop handles those), or without the module.
+ */
+function simdToRgba(src: Uint32Array, dst: Uint32Array, opaque: number): number {
+	if (src.length < 1024 || src.buffer === dst.buffer) return 0;
+	const simd = getSimd();
+	if (!simd) return 0;
+	const length = src.byteLength - (src.byteLength % 16);
+	const input = new Uint8Array(src.buffer, src.byteOffset, length);
+	const output = new Uint8Array(dst.buffer, dst.byteOffset, length);
+	for (let i = 0; i < length; i += simd.scratch.length) {
+		const chunk = input.subarray(i, i + simd.scratch.length);
+		simd.scratch.set(chunk);
+		simd.rgba(chunk.length, opaque);
+		output.set(simd.scratch.subarray(0, chunk.length), i);
+	}
+	return length / 4;
 }
 
 /** A frame as a binary PPM (P6) image. */

@@ -302,7 +302,7 @@ try {
 	await send("Network.enable");
 	await send("Page.enable");
 	// The default URL but for the test's own parameters: no ?vk=.
-	const url = `http://127.0.0.1:${port}/?distro=debian&cpus=1&mem=1024&autosuspend=0&askleave=0&autohide=0${inline ? "&worker=0" : ""}${fresh ? "&data=0" : ""}`;
+	const url = `http://127.0.0.1:${port}/?distro=debian&cpus=1&mem=1024&autosuspend=0&askleave=0&desktop=unkernel${inline ? "&worker=0" : ""}${fresh ? "&data=0" : ""}`;
 
 	if (!fresh) {
 		await openPage(url);

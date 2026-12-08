@@ -1,0 +1,684 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+   The android desktop theme's stylesheet (themes/types.ts: every rule under
+   :root[data-desktop="android"]): Material 3 Expressive on a Pixel, from
+   the open sources in NOTICE.md:
+   - colour: the Material 3 baseline tonal scheme (generated from the one
+     seed #6750A4; Compose Material3 ColorLightTokens / ColorDarkTokens), as
+     --md-sys-color-* roles, dark and light;
+   - type: the M3 type scale (TypeScaleTokens) in the vendored flexible sans
+     (assets/fonts: a Latin subset of an OFL font, under a neutral family name);
+   - shape: the M3 shape scale (ShapeTokens: 4, 8, 12, 16, 20, 28, 32, 48 dp,
+     full);
+   - motion: M3 durations and the emphasized easing (MotionTokens), and the
+     Expressive default spatial and fast spatial springs (ExpressiveMotionTokens:
+     damping 0.8, stiffness 380; 0.6, 800) sampled into linear() easings;
+   - metrics: AOSP SystemUI and Launcher3 dimens (the gesture handle 108 x 4
+     dp, 10 dp from the bottom; Quick Settings tiles 80 dp and 60 dp, 28 dp
+     panel corners; the 48 dp all-apps search field), Material component
+     tokens (64 dp small top app bar, 52 x 32 switch, 28 dp dialogs and
+     sheets, 56 dp search bar, 48 dp snackbar).
+   The parts are mobile/*.tsx (classes m-*) and this theme's own (md-*); the
+   page's own parts kept are restyled at the end (menus, dialogs, snackbar,
+   sheets, Settings and System, the key bar).
+   Layers, bottom to top in #app: the wallpaper, the home screen (z 0),
+   recents' scrim (z 1), the desktop with the windows (z 2), recents' labels,
+   the status bar and the navigation bar (--z-topbar). The shade and the
+   applets' panels are in <body> over all of it, under the menus. */
+
+@font-face {
+	font-family: "kw-android-sans";
+	src: url("./assets/fonts/flex-sans-latin.woff2") format("woff2");
+	font-weight: 300 800;
+	font-style: normal;
+	font-display: swap;
+}
+
+/* ---- tokens --------------------------------------------------------------- */
+:root[data-desktop="android"] {
+	--font-sans: "kw-android-sans", Roboto, "Noto Sans", system-ui, sans-serif;
+	/* Dark scheme (ColorDarkTokens). */
+	--md-primary: #d0bcff; --md-on-primary: #381e72; --md-primary-container: #4f378b; --md-on-primary-container: #eaddff;
+	--md-secondary: #ccc2dc; --md-on-secondary: #332d41; --md-secondary-container: #4a4458; --md-on-secondary-container: #e8def8;
+	--md-tertiary: #efb8c8; --md-tertiary-container: #633b48; --md-on-tertiary-container: #ffd8e4;
+	--md-error: #f2b8b5; --md-on-error: #601410; --md-error-container: #8c1d18; --md-on-error-container: #f9dedc;
+	--md-surface: #141218; --md-surface-dim: #141218; --md-surface-bright: #3b383e;
+	--md-on-surface: #e6e0e9; --md-on-surface-variant: #cac4d0;
+	--md-surface-container-lowest: #0f0d13; --md-surface-container-low: #1d1b20; --md-surface-container: #211f26;
+	--md-surface-container-high: #2b2930; --md-surface-container-highest: #36343b;
+	--md-outline: #938f99; --md-outline-variant: #49454f;
+	--md-inverse-surface: #e6e0e9; --md-inverse-on-surface: #322f35; --md-inverse-primary: #6750a4;
+	--md-scrim: #000;
+	/* Shape (ShapeTokens). */
+	--md-xs: 4px; --md-s: 8px; --md-m: 12px; --md-l: 16px; --md-li: 20px; --md-xl: 28px; --md-xli: 32px; --md-xxl: 48px;
+	/* Motion (MotionTokens, ExpressiveMotionTokens). */
+	--md-emphasized: cubic-bezier(.2, 0, 0, 1);
+	--md-decelerate: cubic-bezier(.05, .7, .1, 1);
+	--md-spring: linear(0, .055, .18, .332, .483, .619, .733, .823, .891, .94, .973, .994, 1.007, 1.013, 1.015, 1.015, 1.013, 1.011, 1.009, 1.006, 1.005, 1.003, 1.002, 1.001, 1);
+	--md-spring-fast: linear(0, .099, .317, .561, .775, .934, 1.034, 1.083, 1.095, 1.084, 1.063, 1.04, 1.02, 1.005, .996, .992, .991, .992, .994, .996, 1);
+	/* The page's tokens. */
+	--color-bg: var(--md-surface); --color-surface: var(--md-surface-container); --color-hover: var(--md-surface-container-high);
+	--color-line: var(--md-outline-variant); --color-line-strong: var(--md-outline);
+	--color-fg: var(--md-on-surface); --color-muted: var(--md-on-surface-variant); --color-faint: var(--md-outline);
+	--color-ok: #81c995; --color-warn: #fdd663; --color-err: var(--md-error); --color-accent: var(--md-primary);
+	--alert-bg: var(--md-surface-container-high); --alert-border: transparent; --alert-dim: rgb(0 0 0 / 32%); --alert-shadow: none;
+	--popover-bg: var(--md-surface-container); --popover-blur: none; --popover-border: transparent;
+	--popover-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%), 0 1px 2px rgb(0 0 0 / 30%);
+	--hud-bg: var(--md-surface-container-high);
+	--wm-border: transparent; --wm-border-focus: transparent;
+	--wm-shadow: 0 4px 8px 3px rgb(0 0 0 / 15%), 0 1px 3px rgb(0 0 0 / 30%);
+	--wm-shadow-focus: 0 8px 12px 6px rgb(0 0 0 / 15%), 0 4px 4px rgb(0 0 0 / 30%);
+	/* The bars, at SystemUI's dp: the status bar 28 dp where the page has no top inset of its own, else a 24 dp row
+	   under the system's; the gesture navigation bar 30 dp, or the bottom inset and 14 dp more where there is one
+	   (wider than SystemUI's 24 dp: a page's handle is harder to find with the finger than the system's). */
+	--tb-h: max(24px, calc(28px - var(--st)));
+	--tb-solid: var(--md-surface);
+	--dock-h: max(14px, calc(30px - var(--sb)));
+	--m-icon: 56px;
+	accent-color: var(--md-primary);
+}
+:root[data-desktop="android"] #app.compact, :root[data-desktop="android"] #app { --dock-h: max(14px, calc(30px - var(--sb))); }
+:root[data-desktop="android"][data-theme="light"] {
+	/* Light scheme (ColorLightTokens). */
+	--md-primary: #6750a4; --md-on-primary: #fff; --md-primary-container: #eaddff; --md-on-primary-container: #21005d;
+	--md-secondary: #625b71; --md-on-secondary: #fff; --md-secondary-container: #e8def8; --md-on-secondary-container: #1d192b;
+	--md-tertiary: #7d5260; --md-tertiary-container: #ffd8e4; --md-on-tertiary-container: #31111d;
+	--md-error: #b3261e; --md-on-error: #fff; --md-error-container: #f9dedc; --md-on-error-container: #410e0b;
+	--md-surface: #fef7ff; --md-surface-dim: #ded8e1; --md-surface-bright: #fef7ff;
+	--md-on-surface: #1d1b20; --md-on-surface-variant: #49454f;
+	--md-surface-container-lowest: #fff; --md-surface-container-low: #f7f2fa; --md-surface-container: #f3edf7;
+	--md-surface-container-high: #ece6f0; --md-surface-container-highest: #e6e0e9;
+	--md-outline: #79747e; --md-outline-variant: #cac4d0;
+	--md-inverse-surface: #322f35; --md-inverse-on-surface: #f5eff7; --md-inverse-primary: #d0bcff;
+	--color-ok: #146c2e; --color-warn: #8a5a00;
+	--alert-dim: rgb(0 0 0 / 32%);
+}
+:root[data-desktop="android"] :is(.popover, [role="menu"], .kw-app [data-pane], .hud-panel, #launcher, .tab [role="tab"]).font-mono,
+:root[data-desktop="android"] .kw-app section[data-pane].font-mono { font-family: var(--font-sans); }
+:root[data-desktop="android"] body { font-family: var(--font-sans); }
+:root[data-desktop="android"] .md-sym {
+	display: inline-block; flex: none; width: var(--sym-size); height: var(--sym-size); background: currentColor;
+	-webkit-mask: var(--sym) center / contain no-repeat; mask: var(--sym) center / contain no-repeat;
+}
+
+/* ---- the wallpaper: the default one is this theme's own, soft tonal shapes on the scheme's colours ---- */
+:root[data-desktop="android"] #app,
+:root[data-desktop="android"] .wallpaper > .wp-default {
+	background:
+		radial-gradient(60% 40% at 85% 12%, #4f378b 0%, transparent 70%),
+		radial-gradient(70% 45% at 10% 60%, #633b48 0%, transparent 70%),
+		radial-gradient(80% 50% at 80% 100%, #4a4458 0%, transparent 75%),
+		linear-gradient(180deg, #1d1b20 0%, #141218 100%);
+}
+:root[data-desktop="android"][data-theme="light"] #app,
+:root[data-desktop="android"][data-theme="light"] .wallpaper > .wp-default {
+	background:
+		radial-gradient(60% 40% at 85% 12%, #eaddff 0%, transparent 70%),
+		radial-gradient(70% 45% at 10% 60%, #ffd8e4 0%, transparent 70%),
+		radial-gradient(80% 50% at 80% 100%, #e8def8 0%, transparent 75%),
+		linear-gradient(180deg, #fef7ff 0%, #f3edf7 100%);
+}
+
+/* ---- the layers ---- */
+:root[data-desktop="android"] #desktop { z-index: 2; background: none; }
+:root[data-desktop="android"] :is(#desktop, #workspace) { pointer-events: none; }
+:root[data-desktop="android"] #workspace .wm-win { pointer-events: auto; }
+:root[data-desktop="android"] #workspace > .wp-credit { display: none; }
+
+/* ---- the status bar (mobile/StatusBar.tsx; SystemUI: 24 dp, the clock 14 sp) ---- */
+:root[data-desktop="android"] #app #topbar.m-status {
+	display: flex; align-items: center; justify-content: space-between; gap: 8px;
+	padding: var(--st) max(16px, var(--sr)) 0 max(16px, var(--sl));
+	background: transparent; color: #fff; text-shadow: none;
+	font: 500 14px/1 var(--font-sans); letter-spacing: .01em; font-variant-numeric: tabular-nums;
+	transition: background-color var(--md-dur, .3s) var(--md-emphasized), color .3s;
+	touch-action: none;
+}
+:root[data-desktop="android"][data-wallpaper="light"] #app #topbar.m-status[data-home],
+:root[data-desktop="android"][data-theme="light"][data-wallpaper-kind="default"] #app #topbar.m-status[data-home] { color: var(--md-on-surface); }
+:root[data-desktop="android"] #app.compact #topbar.m-status:not([data-home]) { background: var(--md-surface); color: var(--md-on-surface); }
+:root[data-desktop="android"] .m-st-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+:root[data-desktop="android"] .m-st-wide { opacity: .85; }
+:root[data-desktop="android"] .m-st-right { display: flex; align-items: center; height: 100%; min-height: 48px; margin-right: -8px; padding: 0 8px 0 12px; color: inherit; border-radius: var(--md-l); }
+:root[data-desktop="android"] .m-st-right:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -6px; }
+:root[data-desktop="android"] .m-glyphs { display: flex; align-items: center; gap: 4px; }
+:root[data-desktop="android"] .md-privacy {
+	display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 6px; border-radius: 10px; background: #34a853; color: #fff;
+}
+:root[data-desktop="android"] .m-st-errors {
+	display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 7px; border-radius: 10px;
+	background: var(--md-error); color: var(--md-on-error); font: 700 11px/1 var(--font-sans);
+}
+/* The boot indicator: a chip after the clock (an ongoing activity). */
+:root[data-desktop="android"] #topbar .tb-boot { display: flex; min-width: 0; transition: opacity .2s; }
+:root[data-desktop="android"] #topbar .tb-boot[data-hide] { opacity: 0; }
+:root[data-desktop="android"] #topbar .tb-boot-btn {
+	display: flex; align-items: center; gap: 6px; height: 24px; max-width: 46vw; padding: 0 10px 0 6px; border-radius: 12px;
+	background: var(--md-primary-container); color: var(--md-on-primary-container); font: 500 12px/1 var(--font-sans); text-shadow: none;
+}
+:root[data-desktop="android"] #topbar .tb-boot-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-desktop="android"] #topbar .tb-boot-detail { opacity: .7; }
+:root[data-desktop="android"] #topbar .tb-boot[data-error] .tb-boot-btn { background: var(--md-error-container); color: var(--md-on-error-container); }
+
+/* ---- the home screen (mobile/Home.tsx, Tiles.tsx; Launcher3) ---- */
+:root[data-desktop="android"] .m-home {
+	position: absolute; inset: 0; z-index: 0; display: flex; flex-direction: column;
+	padding: calc(var(--st) + var(--tb-h) + 12px) max(8px, var(--sr)) calc(var(--dock-h) + var(--sb) + 8px) max(8px, var(--sl));
+	visibility: hidden; opacity: 0; transform: scale(.94);
+	transition: opacity .3s var(--md-emphasized), transform .45s var(--md-spring), visibility 0s .45s;
+	touch-action: pan-x;
+}
+:root[data-desktop="android"] .m-home[data-shown] { visibility: visible; opacity: 1; transform: none; transition: opacity .3s var(--md-emphasized), transform .45s var(--md-spring); }
+:root[data-desktop="android"] .md-glance { padding: 18px 20px 22px; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / 35%); }
+:root[data-desktop="android"][data-wallpaper="light"] .md-glance, :root[data-desktop="android"][data-theme="light"][data-wallpaper-kind="default"] .md-glance { color: var(--md-on-surface); text-shadow: none; }
+:root[data-desktop="android"] .md-glance-date { margin: 0; font: 400 28px/1.25 var(--font-sans); letter-spacing: 0; }
+:root[data-desktop="android"] .md-glance-sub { margin: 4px 0 0; font: 500 15px/1.3 var(--font-sans); opacity: .9; }
+:root[data-desktop="android"] .m-pages { flex: 1; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior: contain; }
+:root[data-desktop="android"] .m-pages::-webkit-scrollbar { display: none; }
+:root[data-desktop="android"] .m-page {
+	flex: 0 0 100%; scroll-snap-align: start; display: grid; grid-template-columns: repeat(var(--m-cols), 1fr); grid-template-rows: repeat(var(--m-rows), 1fr);
+	align-content: end; justify-items: center; padding: 0 6px;
+}
+:root[data-desktop="android"] .m-app {
+	position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 86px; padding: 4px 0 8px;
+	border-radius: var(--md-l); color: #fff; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none;
+	transition: transform .35s var(--md-spring-fast);
+}
+:root[data-desktop="android"] .m-app:active { transform: scale(.9); }
+:root[data-desktop="android"] .m-app:focus-visible { outline: 3px solid var(--md-primary); outline-offset: 0; }
+:root[data-desktop="android"] .m-app[data-off] .m-icon { filter: saturate(.2); opacity: .55; }
+/* Icons: circles (Pixel's default icon shape). */
+:root[data-desktop="android"] .m-icon {
+	position: relative; display: grid; place-items: center; flex: none; width: var(--m-icon); height: var(--m-icon); border-radius: 50%;
+	background: linear-gradient(160deg, var(--c0), var(--c1)); color: #fff;
+	box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+:root[data-desktop="android"] .m-icon > .m-glyph { width: 50%; height: 50%; }
+:root[data-desktop="android"] .m-glyph-text { font: 600 calc(var(--m-icon) * .4)/1 var(--font-sans); }
+:root[data-desktop="android"] .m-label {
+	max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+	font: 400 12px/16px var(--font-sans); letter-spacing: .03em; text-shadow: 0 1px 3px rgb(0 0 0 / 45%);
+}
+:root[data-desktop="android"][data-wallpaper="light"] .m-home .m-pages .m-app,
+:root[data-desktop="android"][data-theme="light"][data-wallpaper-kind="default"] .m-home .m-pages .m-app { color: var(--md-on-surface); }
+:root[data-desktop="android"][data-wallpaper="light"] .m-home .m-label,
+:root[data-desktop="android"][data-theme="light"][data-wallpaper-kind="default"] .m-home .m-label { text-shadow: none; }
+:root[data-desktop="android"] .m-app[data-running]::after {
+	content: ""; position: absolute; top: calc(var(--m-icon) - 2px); left: 50%; width: 14px; height: 4px; margin-left: -7px;
+	border-radius: 2px; background: var(--md-primary);
+}
+:root[data-desktop="android"] .m-app:has(.m-label)[data-running]::after { top: calc(var(--m-icon) + 2px); }
+/* A folder: a round plate (surface container, tinted) with its first four apps, each filling its square cell. */
+:root[data-desktop="android"] .m-folder-icon {
+	display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; place-items: stretch; gap: 3px; padding: 9px;
+	background: var(--md-surface-container-high); box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+:root[data-desktop="android"] .m-folder-icon > .m-mini:nth-child(n + 5) { display: none; }
+:root[data-desktop="android"] .m-mini { display: grid; place-items: center; min-width: 0; min-height: 0; border-radius: 50%; background: linear-gradient(160deg, var(--c0), var(--c1)); color: #fff; }
+:root[data-desktop="android"] .m-mini > .m-glyph { width: 58%; height: 58%; }
+:root[data-desktop="android"] .m-mini .m-glyph-text { font-size: 8px; }
+:root[data-desktop="android"] .m-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); }
+:root[data-desktop="android"] .m-ring-track { fill: none; stroke: rgb(0 0 0 / 30%); stroke-width: 2.5; }
+:root[data-desktop="android"] .m-ring-arc { fill: none; stroke: var(--md-primary); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: calc(var(--p) * 100) 100; }
+:root[data-desktop="android"] .m-ring[data-spin] { animation: md-spin 1.2s linear infinite; }
+@keyframes md-spin { to { transform: rotate(360deg); } }
+:root[data-desktop="android"] .m-dots { display: flex; justify-content: center; gap: 0; margin: 2px auto 4px; }
+:root[data-desktop="android"] .m-dot { display: grid; place-items: center; width: 20px; height: 24px; }
+:root[data-desktop="android"] .m-dot::before { content: ""; width: 8px; height: 8px; border-radius: 4px; background: rgb(255 255 255 / 45%); transition: width .3s var(--md-spring); }
+:root[data-desktop="android"] .m-dot[aria-selected="true"]::before { width: 16px; background: #fff; }
+/* The favourites row (hotseat): icons without labels on the wallpaper. */
+:root[data-desktop="android"] .m-dockrow { display: flex; justify-content: space-evenly; align-items: center; gap: 4px; min-height: calc(var(--m-icon) + 20px); padding: 0 8px; overflow-x: auto; scrollbar-width: none; }
+:root[data-desktop="android"] .m-dockrow:empty { display: none; }
+:root[data-desktop="android"] .m-dockrow > .m-app { width: auto; padding: 0; }
+/* The search bar under it (M3 search bar: 56 dp, full shape, surface-container-high). */
+:root[data-desktop="android"] .m-search {
+	display: flex; align-items: center; gap: 12px; height: 56px; margin: 4px 12px 6px; padding: 0 20px; border-radius: 28px;
+	background: var(--md-surface-container-high); color: var(--md-on-surface-variant); font: 400 16px/1.5 var(--font-sans); letter-spacing: .03em;
+	box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+	transition: transform .35s var(--md-spring-fast);
+}
+:root[data-desktop="android"] .m-search:active { transform: scale(.97); }
+:root[data-desktop="android"] .m-search:focus-visible { outline: 3px solid var(--md-primary); outline-offset: 2px; }
+:root[data-desktop="android"] #app:not(.compact) .m-search { align-self: center; width: min(560px, 80%); }
+:root[data-desktop="android"] #app:not(.compact) .m-dockrow { align-self: center; gap: 22px; }
+/* An open folder: a 28 dp card with its name and apps. */
+:root[data-desktop="android"] .m-folder-scrim {
+	position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 40%);
+	animation: md-fade .2s var(--md-emphasized);
+}
+:root[data-desktop="android"] .m-folder-view {
+	width: min(340px, 100%); padding: 20px 12px 16px; border-radius: var(--md-xl); background: var(--md-surface-container-high); color: var(--md-on-surface);
+	animation: md-grow .45s var(--md-spring);
+}
+:root[data-desktop="android"] .m-folder-title { margin: 0 12px 4px; font: 400 24px/32px var(--font-sans); }
+:root[data-desktop="android"] .m-folder-desc { margin: 0 12px 14px; font: 400 14px/20px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .m-folder-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 4px; justify-items: center; max-height: 60dvh; overflow-y: auto; scrollbar-width: none; }
+:root[data-desktop="android"] .m-folder-grid .m-app { color: var(--md-on-surface); width: 92px; }
+:root[data-desktop="android"] .m-folder-grid .m-label, :root[data-desktop="android"] #launcher .m-label { text-shadow: none; }
+@keyframes md-fade { from { opacity: 0; } }
+@keyframes md-grow { from { opacity: 0; transform: scale(.8); } }
+
+/* ---- the gesture navigation handle (mobile/HomeBar.tsx; SystemUI: 108 x 4 dp): its target is most of the
+   bar's width and 10 px over the window above it (the window's last row stays the window's) ---- */
+:root[data-desktop="android"] #dock.m-homebar {
+	position: relative; z-index: var(--z-topbar); display: flex; justify-content: center; align-items: flex-end; padding: 0 0 var(--sb);
+	background: var(--md-surface); transition: background-color .3s var(--md-emphasized);
+}
+:root[data-desktop="android"] #dock.m-homebar[data-home], :root[data-desktop="android"] #dock.m-homebar[data-switcher],
+:root[data-desktop="android"] #app:not(.compact) #dock.m-homebar { background: transparent; }
+:root[data-desktop="android"] .m-handle-hit {
+	position: absolute; left: 50%; bottom: 0; width: min(420px, calc(100% - 32px)); height: calc(var(--dock-h) + var(--sb) + 10px); transform: translateX(-50%);
+	display: flex; align-items: flex-end; justify-content: center; padding-bottom: calc(var(--sb) + (var(--dock-h) - 4px) / 2);
+	touch-action: none; cursor: grab;
+	-webkit-touch-callout: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+:root[data-desktop="android"] .m-handle { width: 108px; height: 4px; border-radius: 2px; background: var(--md-on-surface); opacity: .85; transition: width .35s var(--md-spring-fast), height .35s var(--md-spring-fast); }
+:root[data-desktop="android"] #dock.m-homebar:is([data-home], [data-switcher]) .m-handle, :root[data-desktop="android"] #app:not(.compact) .m-handle { background: #fff; }
+:root[data-desktop="android"][data-wallpaper="light"] #dock.m-homebar[data-home] .m-handle { background: #1d1b20; }
+:root[data-desktop="android"] .m-handle-hit:active .m-handle { width: 128px; height: 6px; }
+:root[data-desktop="android"] .m-handle-hit:focus-visible .m-handle { outline: 2px solid var(--md-primary); outline-offset: 4px; }
+:root[data-desktop="android"] .m-sr-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root[data-desktop="android"] .m-sr-btn:focus-visible { left: 8px; bottom: 2px; width: auto; height: auto; clip: auto; padding: 6px 12px; border-radius: 16px; background: var(--md-secondary-container); color: var(--md-on-secondary-container); font: 500 14px var(--font-sans); }
+
+/* ---- the windows ---- */
+:root[data-desktop="android"] #app.compact .wm-win { border: 0; border-radius: 0; box-shadow: none; background: var(--md-surface); }
+:root[data-desktop="android"] #app:not(.compact) .wm-win { border: 0; border-radius: var(--md-l); overflow: hidden; background: var(--md-surface); box-shadow: var(--wm-shadow); }
+:root[data-desktop="android"] #app:not(.compact) .wm-win[data-focused] { box-shadow: var(--wm-shadow-focus); }
+:root[data-desktop="android"] #app:not(.compact) .wm-win[data-max] { border-radius: 0; }
+:root[data-desktop="android"] .wm-win[data-frame="none"] { background: none; }
+:root[data-desktop="android"] .wm-body { border-radius: 0; }
+:root[data-desktop="android"]:has(.m-switcher) .wm-win[data-hidden] { visibility: visible; }
+/* The small top app bar (AppBarSmallTokens: 64 dp, title large, 48 dp icon buttons). */
+:root[data-desktop="android"] .md-appbar {
+	display: flex; align-items: center; gap: 4px; flex: none; height: 64px; padding: 0 4px;
+	background: var(--md-surface); color: var(--md-on-surface); user-select: none; -webkit-user-select: none;
+}
+:root[data-desktop="android"] .md-appbar-title { flex: 1; min-width: 0; margin: 0 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 22px/28px var(--font-sans); }
+:root[data-desktop="android"] .md-icon-btn, :root[data-desktop="android"] .md-appbar-new > .tab-new {
+	position: relative; display: grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 50%; color: var(--md-on-surface-variant); background: none;
+}
+:root[data-desktop="android"] .md-appbar-new:empty { display: none; }
+:root[data-desktop="android"] .md-appbar-new > .tab-new[data-off] { opacity: .38; }
+:root[data-desktop="android"] :is(.md-icon-btn, .md-appbar-new > .tab-new, .md-caption-btn, .md-caption-app, .md-qs-btn)::before {
+	content: ""; position: absolute; inset: 4px; border-radius: inherit; background: currentColor; opacity: 0; transition: opacity .15s;
+}
+:root[data-desktop="android"] :is(.md-icon-btn, .md-appbar-new > .tab-new, .md-caption-btn, .md-caption-app, .md-qs-btn):active::before { opacity: .12; }
+:root[data-desktop="android"] .md-icon-btn[aria-expanded="true"] { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+:root[data-desktop="android"] .md-icon-btn:focus-visible { outline: 3px solid var(--md-primary); outline-offset: -3px; }
+/* Primary tabs under the bar (PrimaryNavigationTabTokens: 48 dp, the indicator 3 dp in primary, rounded on top), with two tabs or more. */
+:root[data-desktop="android"] .md-tabs { flex: none; background: var(--md-surface); border-bottom: 1px solid var(--md-surface-container-highest); }
+:root[data-desktop="android"] .md-tabs:not(:has(.tab + .tab)) { display: none; }
+:root[data-desktop="android"] .md-tabs .tabs { height: 40px; padding: 0; gap: 0; }
+:root[data-desktop="android"] .md-tabs .tab {
+	position: relative; flex: 1 0 auto; max-width: none; min-width: 90px; justify-content: center; border-radius: 0; background: none;
+	color: var(--md-on-surface-variant);
+}
+:root[data-desktop="android"] .md-tabs .tab[data-active] { color: var(--md-primary); background: none; }
+:root[data-desktop="android"] .md-tabs .tab[data-active]::after {
+	content: ""; position: absolute; left: 50%; bottom: 0; width: max(24px, 50%); height: 3px; transform: translateX(-50%); border-radius: 3px 3px 0 0; background: var(--md-primary);
+}
+:root[data-desktop="android"] .md-tabs [role="tab"] { justify-content: center; padding: 0 12px !important; font: 500 14px/20px var(--font-sans) !important; letter-spacing: .01em; }
+:root[data-desktop="android"] .md-tabs .tab-close { width: 32px !important; height: 32px !important; margin-right: 4px !important; border-radius: 50%; color: inherit; }
+:root[data-desktop="android"] .md-tabs .tab:not([data-active]) .tab-close { display: none; }
+:root[data-desktop="android"] .md-tabs .tab[data-state="error"] [role="tab"] { color: var(--md-error); }
+/* A tablet's caption bar (desktop windowing). */
+:root[data-desktop="android"] .md-caption {
+	display: flex; align-items: center; gap: 4px; flex: none; height: 40px; padding: 0 4px 0 6px;
+	background: var(--md-surface-container); color: var(--md-on-surface); touch-action: none; user-select: none; -webkit-user-select: none;
+}
+:root[data-desktop="android"] .md-caption[data-backdrop] { background: var(--md-surface-container-low); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .md-caption-app { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 6px 0 4px; border-radius: 16px; color: inherit; }
+:root[data-desktop="android"] .md-caption-icon { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--md-primary-container); color: var(--md-on-primary-container); }
+:root[data-desktop="android"] .md-caption-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px/20px var(--font-sans); }
+:root[data-desktop="android"] .md-caption-end { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+:root[data-desktop="android"] .md-caption-btn, :root[data-desktop="android"] .md-caption-end > .tab-new {
+	position: relative; display: grid; place-items: center; width: 36px; height: 32px; border-radius: 16px; color: inherit; background: none;
+}
+:root.kb[data-desktop="android"] :is(.md-appbar, .md-tabs) { display: none; }
+
+/* ---- recents (mobile/Switcher.tsx; Launcher3 overview) ---- */
+:root[data-desktop="android"] .m-sw-backdrop {
+	position: absolute; inset: 0; z-index: 1; pointer-events: none;
+	background: rgb(0 0 0 / 35%); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+	animation: md-fade .3s var(--md-emphasized);
+}
+:root[data-desktop="android"][data-theme="light"] .m-sw-backdrop { background: rgb(254 247 255 / 35%); }
+:root[data-desktop="android"] .m-switcher { position: fixed; inset: 0; z-index: calc(var(--z-topbar) - 1); outline: none; font-family: var(--font-sans); }
+:root[data-desktop="android"] .m-sw-strip {
+	position: absolute; inset: 0; display: flex; align-items: stretch; padding: 0 var(--m-pad);
+	overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; touch-action: pan-x; overscroll-behavior: contain;
+}
+:root[data-desktop="android"] .m-sw-strip::-webkit-scrollbar { display: none; }
+:root[data-desktop="android"] .m-sw-actions { position: absolute; top: calc(var(--m-under) + 20px); left: 0; right: 0; z-index: 1; display: flex; justify-content: center; pointer-events: none; }
+:root[data-desktop="android"] .m-sw-actions > * { pointer-events: auto; }
+:root[data-desktop="android"] .md-clear-all {
+	height: 40px; padding: 0 24px; border-radius: 20px; background: var(--md-surface-container-high); color: var(--md-on-surface);
+	font: 500 14px/20px var(--font-sans); letter-spacing: .01em;
+}
+:root[data-desktop="android"] .m-sw-slot { position: relative; flex: 0 0 var(--m-slot); scroll-snap-align: center; }
+:root[data-desktop="android"] .m-sw-hit {
+	position: absolute; top: var(--m-top); left: 50%; width: var(--m-card-w); height: var(--m-card-h); margin-left: calc(var(--m-card-w) / -2);
+	border-radius: var(--md-xl); touch-action: pan-x;
+}
+:root[data-desktop="android"] .m-sw-hit:focus-visible { outline: 3px solid var(--md-primary); outline-offset: 4px; }
+/* The app's icon chip over its card (its name beside it), the close button at its end. */
+:root[data-desktop="android"] .m-sw-label {
+	position: absolute; top: calc(var(--m-top) - 52px); left: calc(50% - var(--m-card-w) / 2); width: var(--m-card-w);
+	display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; color: #fff; font: 500 14px/20px var(--font-sans);
+}
+:root[data-desktop="android"][data-theme="light"] .m-sw-label { color: var(--md-on-surface); }
+:root[data-desktop="android"] .m-sw-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--md-surface-container-high); color: var(--md-on-surface); }
+:root[data-desktop="android"] .m-sw-name { min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-desktop="android"] .m-sw-close {
+	position: absolute; right: 0; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+	background: var(--md-surface-container-high); color: var(--md-on-surface); opacity: 0; transition: opacity .15s;
+}
+:root[data-desktop="android"] .m-sw-slot[data-sel] .m-sw-close, :root[data-desktop="android"] .m-sw-close:focus-visible { opacity: 1; }
+:root[data-desktop="android"] .m-sw-empty { position: absolute; top: 46%; left: 0; right: 0; text-align: center; color: #fff; font: 400 16px/24px var(--font-sans); }
+
+/* ---- the shade and Quick Settings (Shade.tsx, mobile/PanelShell.tsx; SystemUI) ---- */
+:root[data-desktop="android"] .m-panel {
+	position: fixed; inset: 0; z-index: calc(var(--z-menu) - 1); overflow: hidden;
+	background: rgb(0 0 0 / calc(var(--m-pull) * 62%));
+	-webkit-backdrop-filter: blur(calc(var(--m-pull) * 20px)); backdrop-filter: blur(calc(var(--m-pull) * 20px));
+	color: var(--md-on-surface); font-family: var(--font-sans); user-select: none; -webkit-user-select: none; touch-action: none;
+}
+:root[data-desktop="android"] .m-panel:not([data-pulling]) { animation: md-fade .25s var(--md-emphasized); }
+:root[data-desktop="android"] .md-shade-scroll {
+	height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+	padding: calc(var(--st) + 8px) max(8px, var(--sr)) calc(var(--sb) + 24px) max(8px, var(--sl));
+	transform: translateY(calc((var(--m-pull) - 1) * 70% + var(--m-lift, 0px))); opacity: calc(.3 + var(--m-pull) * .7);
+	transition: transform .45s var(--md-spring);
+}
+:root[data-desktop="android"] .m-panel[data-pulling] .md-shade-scroll { transition: none; }
+:root[data-desktop="android"] .md-qs {
+	position: relative; max-width: 480px; margin: 0 auto; padding: 16px 16px 28px; border-radius: var(--md-xl);
+	background: var(--md-surface-container); box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+}
+@media (min-width: 640px) { :root[data-desktop="android"] .md-qs, :root[data-desktop="android"] .md-notes { margin-right: 0; } }
+:root[data-desktop="android"] .md-qs-head { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 10px; padding: 4px 8px 16px; }
+:root[data-desktop="android"] .md-qs-clock { font: 400 36px/44px var(--font-sans); }
+:root[data-desktop="android"] .md-qs-date { font: 500 14px/20px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .md-qs-state { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .md-qs-state > i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-ok); }
+:root[data-desktop="android"] .md-qs-state:is([data-phase="starting"], [data-phase="held"], [data-phase="suspending"]) > i { background: var(--color-warn); }
+:root[data-desktop="android"] .md-qs-state:is([data-phase="suspended"], [data-phase="halted"]) > i { background: var(--md-outline); }
+:root[data-desktop="android"] .md-qs-state[data-phase="error"] > i { background: var(--md-error); }
+/* Large tiles: 80 dp, the icon in its own shape, title and state. */
+:root[data-desktop="android"] .md-qs-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+:root[data-desktop="android"] .md-tile {
+	display: flex; align-items: center; gap: 12px; height: 72px; padding: 0 12px; border-radius: 36px; text-align: left;
+	background: var(--md-surface-container-highest); color: var(--md-on-surface);
+	transition: background-color .3s var(--md-emphasized), border-radius .45s var(--md-spring);
+}
+:root[data-desktop="android"] .md-tile:active { border-radius: var(--md-l); }
+:root[data-desktop="android"] .md-tile-icon { display: grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 50%; background: var(--md-surface-container-high); }
+:root[data-desktop="android"] .md-tile[aria-pressed="true"] { background: var(--md-primary); color: var(--md-on-primary); }
+:root[data-desktop="android"] .md-tile[aria-pressed="true"] .md-tile-icon { background: color-mix(in srgb, var(--md-on-primary) 14%, transparent); border-radius: var(--md-l); }
+:root[data-desktop="android"] .md-tile[aria-busy] { opacity: .6; }
+:root[data-desktop="android"] .md-tile-text { display: flex; flex-direction: column; min-width: 0; }
+:root[data-desktop="android"] .md-tile-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px/20px var(--font-sans); }
+:root[data-desktop="android"] .md-tile-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12px/16px var(--font-sans); opacity: .8; }
+:root[data-desktop="android"] .md-tile:focus-visible, :root[data-desktop="android"] .md-qs-applet > .tb-btn:focus-visible, :root[data-desktop="android"] .md-qs-btn:focus-visible { outline: 3px solid var(--md-primary); outline-offset: 2px; }
+/* Small tiles: the applets' own items (60 dp, round). */
+:root[data-desktop="android"] .md-qs-small { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+:root[data-desktop="android"] .md-qs-applet { display: grid; }
+:root[data-desktop="android"] .md-qs-applet:not(:has(button)) { display: none; }
+:root[data-desktop="android"] .md-qs-applet > .tb-btn {
+	display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 64px; min-width: 0; padding: 0;
+	border-radius: 32px; background: var(--md-surface-container-highest); color: var(--md-on-surface); text-shadow: none;
+	transition: border-radius .45s var(--md-spring);
+}
+:root[data-desktop="android"] .md-qs-applet > .tb-btn:active { border-radius: var(--md-l); }
+:root[data-desktop="android"] .md-qs-applet > .tb-btn > svg:not(.tb-bars) { width: 22px; height: 22px; }
+:root[data-desktop="android"] .md-qs-applet > .tb-btn :is(span, small):not(.sr-only) { max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10.5px/1.1 var(--font-sans); }
+:root[data-desktop="android"] .md-qs-applet > .tb-btn[data-tone="warn"] { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+:root[data-desktop="android"] .md-qs-applet > .tb-btn[data-tone="err"] { background: var(--md-error-container); color: var(--md-on-error-container); }
+:root[data-desktop="android"] .md-qs-applet > .tb-btn.tb-off { opacity: .6; }
+:root[data-desktop="android"] .md-qs-applet .tb-track { fill: currentColor; opacity: .25; }
+/* The power menu, in place. */
+:root[data-desktop="android"] .md-power { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; padding: 6px; border-radius: var(--md-li); background: var(--md-surface-container-high); animation: md-grow .4s var(--md-spring); transform-origin: 100% 100%; }
+:root[data-desktop="android"] .md-power-item { display: flex; align-items: center; gap: 14px; height: 56px; padding: 0 14px; border-radius: var(--md-l); text-align: left; color: var(--md-on-surface); font: 500 16px/24px var(--font-sans); }
+:root[data-desktop="android"] .md-power-item:active, :root[data-desktop="android"] .md-power-item:focus-visible { background: var(--md-surface-container-highest); outline: none; }
+:root[data-desktop="android"] .md-power-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+:root[data-desktop="android"] .md-power-item[data-danger] .md-power-icon { background: var(--md-error-container); color: var(--md-on-error-container); }
+:root[data-desktop="android"] .md-power-keys { margin-left: auto; font: 400 12px var(--font-sans); color: var(--md-on-surface-variant); }
+/* The footer's icon buttons. */
+:root[data-desktop="android"] .md-qs-foot { display: flex; align-items: center; gap: 4px; margin-top: 14px; }
+:root[data-desktop="android"] .md-qs-gap { flex: 1; }
+:root[data-desktop="android"] .md-qs-btn { position: relative; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .md-qs-btn[aria-pressed="true"] { background: var(--md-primary); color: var(--md-on-primary); }
+:root[data-desktop="android"] .md-qs-handle { position: absolute; left: 50%; bottom: 10px; width: 32px; height: 4px; margin-left: -16px; border-radius: 2px; background: var(--md-on-surface-variant); opacity: .4; }
+/* Notifications (28 dp cards) under Quick Settings. */
+:root[data-desktop="android"] .md-notes { display: flex; flex-direction: column; gap: 2px; max-width: 480px; margin: 12px auto 0; }
+:root[data-desktop="android"] .md-note {
+	display: flex; gap: 14px; padding: 16px; text-align: left; background: var(--md-surface-container); color: var(--md-on-surface); border-radius: 6px;
+}
+:root[data-desktop="android"] .md-note:first-child { border-top-left-radius: var(--md-xl); border-top-right-radius: var(--md-xl); }
+:root[data-desktop="android"] .md-note:nth-last-child(2) { border-bottom-left-radius: var(--md-xl); border-bottom-right-radius: var(--md-xl); }
+:root[data-desktop="android"] .md-note-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--md-error-container); color: var(--md-on-error-container); }
+:root[data-desktop="android"] .md-note-text { display: flex; flex-direction: column; min-width: 0; }
+:root[data-desktop="android"] .md-note-head { font: 400 12px/16px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .md-note-title { font: 500 15px/20px var(--font-sans); }
+:root[data-desktop="android"] .md-note-body { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font: 400 14px/20px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .md-notes-empty { margin: 10px 0; text-align: center; font: 500 14px/20px var(--font-sans); color: rgb(255 255 255 / 80%); }
+:root[data-desktop="android"] .md-pill {
+	align-self: flex-end; display: inline-flex; align-items: center; gap: 8px; height: 40px; margin-top: 10px; padding: 0 16px; border-radius: 20px;
+	background: var(--md-surface-container-high); color: var(--md-on-surface); font: 500 14px/20px var(--font-sans);
+}
+
+/* ---- the applets' panels (BarPopover): Quick Settings detail cards under the status bar ---- */
+:root[data-desktop="android"] [data-tb-pop].popover {
+	border-radius: var(--md-xl); padding: 12px 4px 14px; background: var(--md-surface-container-high); font-family: var(--font-sans);
+	box-shadow: 0 8px 24px rgb(0 0 0 / 30%); animation: md-grow .4s var(--md-spring); transform-origin: 90% 0;
+}
+@media (max-width: 639.98px) { :root[data-desktop="android"] [data-tb-pop].popover { left: 8px !important; right: 8px !important; } }
+:root[data-desktop="android"] [data-tb-pop] [role="separator"] { border-color: var(--md-outline-variant); margin-inline: 16px; }
+
+/* ---- the app drawer (mobile/AppList.tsx): a bottom sheet over the home screen ---- */
+:root[data-desktop="android"] #launcher.m-applist {
+	position: fixed; inset: calc(var(--st) + var(--tb-h)) 0 0; z-index: var(--z-launcher); outline: none; font-family: var(--font-sans);
+	color: var(--md-on-surface); animation: md-up .45s var(--md-spring);
+}
+@keyframes md-up { from { transform: translateY(40%); opacity: 0; } }
+:root[data-desktop="android"] .m-al-sheet {
+	display: flex; flex-direction: column; height: 100%; padding-top: 6px; border-radius: var(--md-xl) var(--md-xl) 0 0;
+	background: var(--md-surface-container-low); box-shadow: 0 -2px 12px rgb(0 0 0 / 20%);
+	transform: translateY(var(--m-lift, 0px));
+}
+:root[data-desktop="android"] .m-grabber { align-self: center; width: 32px; height: 4px; margin: 10px 0 12px; border-radius: 2px; background: var(--md-on-surface-variant); opacity: .4; }
+:root[data-desktop="android"] .m-al-search {
+	display: flex; align-items: center; gap: 8px; height: 56px; margin: 0 16px 8px; padding: 0 8px 0 16px; border-radius: 28px;
+	background: var(--md-surface-container-highest); color: var(--md-on-surface-variant);
+}
+:root[data-desktop="android"] .m-al-search > input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: none; color: var(--md-on-surface); font: 400 16px/24px var(--font-sans); letter-spacing: .03em; }
+:root[data-desktop="android"] .m-al-search > input::placeholder { color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .m-al-search > input::-webkit-search-cancel-button { display: none; }
+:root[data-desktop="android"] .m-al-search-icon { display: grid; place-items: center; }
+:root[data-desktop="android"] .m-al-search:focus-within { box-shadow: inset 0 0 0 2px var(--md-primary); }
+:root[data-desktop="android"] .m-al-clear { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .m-al-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 0 max(8px, var(--sr)) calc(var(--sb) + 32px) max(8px, var(--sl)); }
+/* Filter chips (32 dp, 8 dp corners): All apps, then a chip per group. */
+:root[data-desktop="android"] .m-al-chips { display: flex; gap: 8px; margin: 0 -8px 12px; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; }
+:root[data-desktop="android"] .m-chip {
+	flex: none; height: 32px; padding: 0 16px; border-radius: var(--md-s); border: 1px solid var(--md-outline-variant);
+	color: var(--md-on-surface-variant); font: 500 14px/20px var(--font-sans); letter-spacing: .01em;
+}
+:root[data-desktop="android"] .m-chip[aria-pressed="true"] { border-color: transparent; background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+:root[data-desktop="android"] .m-chip[data-off] { opacity: .6; }
+:root[data-desktop="android"] .m-al-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px 0; justify-items: center; }
+:root[data-desktop="android"] .m-al-grid .m-app { color: var(--md-on-surface); width: 86px; }
+:root[data-desktop="android"] .m-al-grid .m-icon { --m-icon: 52px; }
+/* Search results: a list (ListTokens: 72 dp rows with a leading icon). */
+:root[data-desktop="android"] .m-al-results { margin: 0 8px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+:root[data-desktop="android"] .m-al-row { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 72px; padding: 8px 16px; text-align: left; border-radius: 4px; background: var(--md-surface-container); color: var(--md-on-surface); }
+:root[data-desktop="android"] .m-al-results > li:first-child .m-al-row { border-radius: var(--md-li) var(--md-li) 4px 4px; }
+:root[data-desktop="android"] .m-al-results > li:last-child .m-al-row { border-radius: 4px 4px var(--md-li) var(--md-li); }
+:root[data-desktop="android"] .m-al-results > li:only-child .m-al-row { border-radius: var(--md-li); }
+:root[data-desktop="android"] .m-al-row .m-icon { --m-icon: 40px; }
+:root[data-desktop="android"] .m-al-row:active { background: var(--md-surface-container-high); }
+:root[data-desktop="android"] .m-al-row-text { display: flex; flex-direction: column; min-width: 0; }
+:root[data-desktop="android"] .m-al-row-title { font: 400 16px/24px var(--font-sans); letter-spacing: .03em; }
+:root[data-desktop="android"] .m-al-row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 14px/20px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .m-al-none { margin: 40px 0; text-align: center; font: 400 16px/24px var(--font-sans); color: var(--md-on-surface-variant); }
+
+/* ---- the page's own parts, restyled ---- */
+/* Menus (MenuTokens; Expressive: 16 dp container, 44 dp items, the selected item's shape). */
+:root[data-desktop="android"] [role="menu"].popover {
+	min-width: 200px; max-width: min(280px, calc(100vw - 16px)); padding: 4px; border-radius: var(--md-l);
+	font: 400 14px/20px var(--font-sans); color: var(--md-on-surface); animation: md-grow .3s var(--md-spring-fast); transform-origin: 100% 0;
+}
+:root[data-desktop="android"] [role="menu"].popover > div[aria-hidden="true"] { padding: 10px 12px 6px; font: 500 12px/16px var(--font-sans); letter-spacing: .04em; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] [role="menu"].popover > [role="menuitem"] { gap: 12px; min-height: 48px; padding: 0 12px; border-radius: var(--md-m); color: var(--md-on-surface); font-size: 14px; letter-spacing: .01em; }
+:root[data-desktop="android"] [role="menu"].popover > [role="menuitem"] > span:first-child { width: 20px; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] [role="menu"].popover > [role="menuitem"] > span:last-child:not(:first-child):not(.truncate) { font-size: 12px; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] [role="menu"].popover > [role="menuitem"]:enabled:is(:hover, :focus-visible, :active) { background: color-mix(in srgb, var(--md-on-surface) 10%, transparent); }
+:root[data-desktop="android"] [role="menu"].popover > [role="separator"] { margin: 4px 0; border-color: var(--md-outline-variant); }
+/* Buttons (FilledButtonTokens, FilledTonalButtonTokens: 40 dp, full shape). */
+:root[data-desktop="android"] .btn { height: 40px; padding: 0 24px; border: 0; border-radius: 20px; background: var(--md-secondary-container); color: var(--md-on-secondary-container); font: 500 14px/20px var(--font-sans); letter-spacing: .01em; }
+:root[data-desktop="android"] .btn-primary { background: var(--md-primary); color: var(--md-on-primary); }
+:root[data-desktop="android"] .btn-danger { background: var(--md-error); color: var(--md-on-error); }
+/* Dialogs (DialogTokens: surface-container-high, 28 dp, headline small, body medium, text buttons in primary at the end). */
+:root[data-desktop="android"] .alert {
+	width: min(312px, calc(100vw - 48px)); padding: 24px; border: 0; border-radius: var(--md-xl); text-align: left;
+	background: var(--md-surface-container-high); color: var(--md-on-surface); font-family: var(--font-sans);
+	animation: md-grow .4s var(--md-spring);
+}
+:root[data-desktop="android"] .alert-wide { width: min(400px, calc(100vw - 32px)); }
+:root[data-desktop="android"] .alert-sheet { width: min(480px, calc(100vw - 16px)); }
+/* The hero icon (Dialog.tsx AlertIconView: the page's mark with a badge): only the badge, 24 dp, the title centred under it. */
+:root[data-desktop="android"] .alert > div[aria-hidden]:first-child { width: 24px !important; height: 24px !important; margin: 0 auto 16px; }
+:root[data-desktop="android"] .alert > div[aria-hidden]:first-child > svg:first-child:not(:only-child) { display: none; }
+:root[data-desktop="android"] .alert > div[aria-hidden]:first-child > svg { position: static; width: 24px; height: 24px; }
+:root[data-desktop="android"] .alert-title { margin-top: 0; font: 400 24px/32px var(--font-sans); color: var(--md-on-surface); }
+:root[data-desktop="android"] .alert:has(> div[aria-hidden]:first-child) .alert-title { text-align: center; }
+:root[data-desktop="android"] .alert-msg { margin-top: 16px; font: 400 14px/20px var(--font-sans); letter-spacing: .02em; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .alert-hint { font: 400 12px/16px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .alert-actions { justify-content: flex-end; gap: 8px; margin-top: 24px; flex-wrap: wrap; }
+:root[data-desktop="android"] .alert-actions > * { flex: 0 0 auto; }
+:root[data-desktop="android"] .alert-actions .btn, :root[data-desktop="android"] .btn-alert {
+	height: 40px; padding: 0 12px; border: 0; border-radius: 20px; background: none; color: var(--md-primary); font: 500 14px/20px var(--font-sans); letter-spacing: .01em;
+}
+:root[data-desktop="android"] .alert-actions .btn-danger { color: var(--md-error); }
+:root[data-desktop="android"] .alert-actions .btn:active { background: color-mix(in srgb, var(--md-primary) 12%, transparent); }
+:root[data-desktop="android"] dialog.alert::backdrop { background: rgb(0 0 0 / 32%); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* The toast as a snackbar (SnackbarTokens: inverse surface, 48 dp, 4 dp corners), at the bottom. */
+:root[data-desktop="android"] .toast {
+	top: auto; bottom: calc(var(--dock-h) + var(--sb) + 16px); right: max(16px, var(--sr)); min-height: 48px; padding: 6px 8px 6px 16px; gap: 12px;
+	border: 0; border-radius: var(--md-xs); background: var(--md-inverse-surface); color: var(--md-inverse-on-surface);
+	box-shadow: 0 4px 8px 3px rgb(0 0 0 / 15%), 0 1px 3px rgb(0 0 0 / 30%); font: 400 14px/20px var(--font-sans); letter-spacing: .02em;
+	translate: 0 12px;
+}
+:root.kb[data-desktop="android"] .toast { bottom: calc(var(--sb) + 64px); }
+@media (max-width: 639.98px) { :root[data-desktop="android"] .toast { width: calc(100vw - 24px); } }
+:root[data-desktop="android"] .toast > svg:first-child { display: none; }
+:root[data-desktop="android"] .toast .btn { margin-left: auto; height: 36px; padding: 0 12px; background: none; color: var(--md-inverse-primary); }
+/* The shortcuts HUD. */
+:root[data-desktop="android"] .hud-panel { border-radius: var(--md-xl); font-family: var(--font-sans); background: var(--md-surface-container-high); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* The key bar over the on-screen keyboard: Gboard's keys on its tray. */
+:root[data-desktop="android"] #keys { gap: 6px; padding-top: 6px; padding-bottom: 6px; border-top: 0; background: var(--md-surface-container); }
+:root[data-desktop="android"] #keys > button {
+	height: 40px; min-width: 40px; border: 0; border-radius: var(--md-s); background: var(--md-surface-container-highest); color: var(--md-on-surface); font-family: var(--font-sans);
+}
+:root[data-desktop="android"] #keys > button[aria-pressed="true"] { background: var(--md-primary); color: var(--md-on-primary); }
+:root[data-desktop="android"] #keys > span { background: transparent; }
+/* Settings and System: M3 lists, the sections as chips (or a navigation rail's items on a tablet). */
+:root[data-desktop="android"] .kw-app > div { background: var(--md-surface); font-family: var(--font-sans); }
+:root[data-desktop="android"] .kw-app .tabs[aria-orientation="horizontal"] { gap: 8px; padding: 8px 16px; border: 0; background: var(--md-surface); scrollbar-width: none; }
+:root[data-desktop="android"] .kw-app .tabs[aria-orientation="horizontal"] > [role="tab"] {
+	height: 32px; padding: 0 16px; border: 1px solid var(--md-outline-variant); border-radius: var(--md-s); background: none; color: var(--md-on-surface-variant); font: 500 14px/20px var(--font-sans);
+}
+:root[data-desktop="android"] .kw-app .tabs[aria-orientation="horizontal"] > [role="tab"][aria-selected="true"] { border-color: transparent; background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+:root[data-desktop="android"] .kw-app .tabs[aria-orientation="vertical"] { border: 0; padding: 12px; gap: 2px; background: var(--md-surface-container-low); }
+:root[data-desktop="android"] .kw-app .tabs[aria-orientation="vertical"] > [role="tab"] { min-height: 56px; padding: 0 16px; border-radius: 28px; font: 500 14px/20px var(--font-sans); color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .kw-app .tabs[aria-orientation="vertical"] > [role="tab"][aria-selected="true"] { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+:root[data-desktop="android"] .kw-app section[data-pane] { font-size: 14px; line-height: 20px; color: var(--md-on-surface); }
+:root[data-desktop="android"] .kw-app section[data-pane] > h2 { font: 400 32px/40px var(--font-sans); }
+:root[data-desktop="android"] .kw-app section[data-pane] > p { font-size: 14px; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .kw-app section[data-pane] h3 { margin: 24px 0 8px; padding: 0 4px; font: 500 14px/20px var(--font-sans); letter-spacing: .01em; color: var(--md-primary); }
+:root[data-desktop="android"] .kw-app section[data-pane] h3 > span { display: none; }
+:root[data-desktop="android"] .kw-app :is(pre, code, kbd, [data-log]) { font-family: var(--font-mono); }
+/* Checkboxes as switches (SwitchTokens: track 52 x 32, the handle 16 dp off, 24 dp on, 28 dp pressed). */
+:root[data-desktop="android"] label:has(> input[type="checkbox"].peer) { align-items: center; min-height: 56px; gap: 16px; color: var(--md-on-surface); font-family: var(--font-sans); }
+:root[data-desktop="android"] label > input[type="checkbox"].peer + span[aria-hidden] {
+	order: 2; position: relative; flex: none; width: 52px; height: 32px; margin-left: auto; border-radius: 16px; box-sizing: border-box;
+	border: 2px solid var(--md-outline); background: var(--md-surface-container-highest); font-size: 0; transition: background-color .2s, border-color .2s;
+}
+:root[data-desktop="android"] label > input[type="checkbox"].peer + span[aria-hidden]::after {
+	content: ""; position: absolute; top: 50%; left: 6px; width: 16px; height: 16px; margin-top: -8px; border-radius: 50%; background: var(--md-outline);
+	transition: transform .35s var(--md-spring-fast), width .2s, height .2s, margin .2s, background-color .2s;
+}
+:root[data-desktop="android"] label > input[type="checkbox"].peer:checked + span[aria-hidden] { border-color: var(--md-primary); background: var(--md-primary); }
+:root[data-desktop="android"] label > input[type="checkbox"].peer:checked + span[aria-hidden]::after { width: 24px; height: 24px; margin-top: -12px; transform: translateX(16px); background: var(--md-on-primary); }
+:root[data-desktop="android"] label:active > input[type="checkbox"].peer:enabled + span[aria-hidden]::after { width: 28px; height: 28px; margin-top: -14px; margin-left: -4px; }
+:root[data-desktop="android"] label > input[type="checkbox"].peer:disabled + span[aria-hidden] { opacity: .38; }
+:root[data-desktop="android"] label > input[type="checkbox"].peer:focus-visible + span[aria-hidden] { outline: 3px solid var(--md-secondary); outline-offset: 2px; }
+/* Radios (RadioButtonTokens: 20 dp, 2 dp ring, a 10 dp dot in primary). */
+:root[data-desktop="android"] label:has(> input[type="radio"].peer) { min-height: 48px; gap: 12px; color: var(--md-on-surface); font-family: var(--font-sans); }
+:root[data-desktop="android"] label > input[type="radio"].peer + span[aria-hidden] {
+	position: relative; flex: none; width: 20px; height: 20px; border: 2px solid var(--md-on-surface-variant); border-radius: 50%; box-sizing: border-box; font-size: 0;
+}
+:root[data-desktop="android"] label > input[type="radio"].peer:checked + span[aria-hidden] { border-color: var(--md-primary); }
+:root[data-desktop="android"] label > input[type="radio"].peer:checked + span[aria-hidden]::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--md-primary); }
+:root[data-desktop="android"] label > input[type="radio"].peer:focus-visible + span[aria-hidden] { outline: 3px solid var(--md-secondary); outline-offset: 3px; }
+:root[data-desktop="android"] .field { border-radius: var(--md-xs); font-family: var(--font-sans); }
+
+/* ---- the on-screen keyboard is up ---- */
+:root.kb[data-desktop="android"] .m-home { display: none; }
+
+/* ---- less motion ---- */
+@media (prefers-reduced-motion: reduce) {
+	:root[data-desktop="android"] :is(.m-home, .m-app, .md-shade-scroll, .m-handle, #topbar.m-status, .md-tile, .md-qs-applet > .tb-btn, .m-search, .m-dot::before) { transition: none; }
+	:root[data-desktop="android"] :is(.m-panel, .m-folder-scrim, .m-folder-view, .m-sw-backdrop, #launcher.m-applist, [role="menu"].popover, [data-tb-pop].popover, .alert, .md-power) { animation: none; }
+	:root[data-desktop="android"] .m-ring[data-spin] { animation: none; }
+}
+
+/* ---- the system apps' section list (components/SplitView.tsx, AppShell.tsx) in a narrow window: a Material 3 modal
+   navigation drawer (NavigationDrawerTokens: 360 dp at most, surface-container-low, 16 dp corners at its end, 56 dp
+   items with a full-shape secondary-container indicator, a 32% scrim) opened from the header's menu button. ---- */
+:root[data-desktop="android"] .split-view { --split-dur: .4s; --split-ease: var(--md-emphasized); --split-scrim: rgb(0 0 0 / 32%); background: var(--md-surface); }
+:root[data-desktop="android"] .split-view[data-collapsed] { --split-w: min(360px, calc(100% - 56px)); }
+:root[data-desktop="android"] .split-header { gap: 4px; height: 56px; padding: 0 4px; border: 0; background: var(--md-surface); }
+:root[data-desktop="android"] .split-menu { width: 48px; min-width: 48px; height: 48px; border-radius: 50%; color: var(--md-on-surface-variant); background: none; }
+:root[data-desktop="android"] .split-menu::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: currentColor; opacity: 0; transition: opacity .15s; }
+:root[data-desktop="android"] .split-menu:active::before { opacity: .12; }
+:root[data-desktop="android"] .split-menu:is(:hover, [aria-expanded="true"]) { background: none; color: var(--md-on-surface); }
+:root[data-desktop="android"] .split-menu-dot { top: 10px; right: 10px; width: 6px; height: 6px; box-shadow: none; background: var(--md-error); }
+:root[data-desktop="android"] .split-title { font: 400 22px/28px var(--font-sans); letter-spacing: 0; color: var(--md-on-surface); }
+:root[data-desktop="android"] .split-view[data-collapsed] > .split-main > .split-sidebar {
+	border: 0; border-radius: 0 var(--md-l) var(--md-l) 0; background: var(--md-surface-container-low); padding: 0 12px;
+}
+:root[data-desktop="android"] .split-view[data-open] > .split-main > .split-sidebar { box-shadow: none; }
+:root[data-desktop="android"] .split-sidebar-head { height: 56px; padding: 0 16px; border: 0; font: 500 14px/20px var(--font-sans); letter-spacing: .01em; color: var(--md-on-surface-variant); }
+:root[data-desktop="android"] .split-view[data-collapsed] .tabs[aria-orientation="vertical"] { gap: 0; padding: 0 0 16px; background: none; border: 0; }
+:root[data-desktop="android"] .split-view[data-collapsed] .tabs[aria-orientation="vertical"] > [role="tab"] {
+	height: 56px; min-height: 56px; gap: 12px; padding: 0 24px 0 16px; border-radius: 28px; background: none;
+	color: var(--md-on-surface-variant); font: 500 14px/20px var(--font-sans); letter-spacing: .01em;
+}
+:root[data-desktop="android"] .split-view[data-collapsed] .tabs[aria-orientation="vertical"] > [role="tab"]:active { background: color-mix(in srgb, var(--md-on-surface) 10%, transparent); }
+:root[data-desktop="android"] .split-view[data-collapsed] .tabs[aria-orientation="vertical"] > [role="tab"][aria-selected="true"] { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+:root[data-desktop="android"] .split-view[data-collapsed] .tabs[aria-orientation="vertical"] > [role="tab"] > span:first-child { opacity: 1; }
+:root[data-desktop="android"] .split-view[data-collapsed] .tabs[aria-orientation="vertical"] > [role="tab"]:focus-visible { outline: 3px solid var(--md-secondary); outline-offset: -3px; }
+:root[data-desktop="android"] .split-footer { gap: 8px; padding: 12px 16px; border-top: 0; background: var(--md-surface-container); }
+:root[data-desktop="android"] .split-edge { width: 20px; }
+
+/* ---- the status bar's resources (mobile/StatusBar.tsx: the page's applet items, #tb-net, #tb-cpu, #tb-mem, #tb-disk)
+   where a phone has its signal and battery: the glyph and its slim meter at the status bar's icon size (16 dp), in
+   the bar's colour (the error colour when high), a target the bar's height and 40 dp wide. ---- */
+:root[data-desktop="android"] .m-st-tray { display: flex; align-items: center; height: 100%; margin-left: auto; }
+:root[data-desktop="android"] .m-st-tray > .tb-btn {
+	display: inline-flex; gap: 2px; min-width: 36px; height: 24px; padding: 0 4px; border-radius: 12px; background: none; color: inherit;
+}
+:root[data-desktop="android"] .m-st-tray > .tb-btn::after { content: ""; position: absolute; inset: -8px 0; }
+:root[data-desktop="android"] .m-st-tray > .tb-btn.tb-wide { display: inline-flex; }
+:root[data-desktop="android"] .m-st-tray > .tb-btn:is(:hover, :active, [aria-expanded="true"]) { background: color-mix(in srgb, currentColor 16%, transparent); }
+:root[data-desktop="android"] .m-st-tray > .tb-btn[data-tone="warn"] { color: var(--color-warn); }
+:root[data-desktop="android"] .m-st-tray > .tb-btn[data-tone="err"] { color: var(--md-error); }
+:root[data-desktop="android"] .m-st-tray > .tb-btn.tb-off { opacity: .55; }
+:root[data-desktop="android"] .m-st-tray > .tb-btn > svg:not(.tb-bars) { width: 15px; height: 15px; filter: none; }
+:root[data-desktop="android"] .m-st-tray > .tb-btn :is(span, small):not(.sr-only) { font: 500 12px/1 var(--font-sans); }
+:root[data-desktop="android"] .m-st-tray .tb-track { fill: currentColor; opacity: .3; }
+:root[data-desktop="android"] .m-st-tray > .tb-btn:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+:root[data-desktop="android"] .m-st-tray > .m-st-right { margin-right: -8px; padding: 0 8px 0 4px; }
+
+:root[data-desktop="android"] .kw-app .tabs[aria-orientation="vertical"] { scrollbar-width: none; }

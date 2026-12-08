@@ -210,6 +210,7 @@ pub fn idReg(s: c.St, crm: u32, op2: u32) u64 {
         (4 << 3) | 0 => id_aa64pfr0,
         (5 << 3) | 0 => id_aa64dfr0,
         (6 << 3) | 0 => idAa64isar0(s),
+        (6 << 3) | 1 => if (c.has(s, .jscvt)) 1 << 12 else 0, // ID_AA64ISAR1_EL1.JSCVT
         (7 << 3) | 0 => id_aa64mmfr0,
         else => 0,
     };

@@ -7,6 +7,8 @@
 // the folders.
 // A new app: a file in its group's folder, added to that folder's index.ts.
 // A new group: a folder with an index.ts (defineGroup()), added below.
+// The groups are registered in the page's desktop (wm.ts desktop.apps), whose
+// pins (pins.ts) resolve against them; the registry holds these same objects.
 import agents from "./agents/index.ts";
 import browsers from "./browsers/index.ts";
 import desktop from "./desktop/index.ts";
@@ -19,7 +21,12 @@ import servers from "./servers/index.ts";
 import system from "./system/index.ts";
 import tools from "./tools/index.ts";
 import type { App, Group } from "./types.ts";
+import { desktop as pageDesktop } from "../wm.ts";
 
 export const GROUPS: Group[] = [system, agents, tools, runtimes, servers, linux, browsers, desktop, games, media, gl];
 /** Every app, hidden ones too, in the groups' order. */
 export const APPS: App[] = GROUPS.flatMap((g) => g.apps);
+
+// Registered once per evaluation: a hot update that runs this module again takes the old groups back first.
+const unregister = pageDesktop.apps.add(GROUPS);
+import.meta.hot?.dispose(unregister);

@@ -6,9 +6,9 @@
 //! as constants: ubfm/sbfm/bfm are shl/shr(_s)/shl (+ and), extr a
 //! shr/shl/or; the variable shifts use wasm's own count masking (i64 ops for
 //! X, i32 ops on the low halves for W, zero-extended); madd/maddl i64.mul;
-//! umulh/smulh a 32x32 decomposition (`mulhu`, plus a sign correction for
-//! smulh; wasm has no 64x64 -> 128 multiply); udiv/sdiv guard the zero
-//! divisor (result 0) and, for sdiv, MIN / -1 (wasm traps on both; -1 is
+//! umulh/smulh use wide multiplication when available, otherwise a 32x32
+//! decomposition (`mulhu`, with a sign correction for smulh); udiv/sdiv guard
+//! the zero divisor (result 0) and, for sdiv, MIN / -1 (wasm traps on both; -1 is
 //! done as a negation), W forms on the low halves as dp_reg.sdiv does;
 //! rev1: i64.clz/i32.clz, byte and bit reversals by mask swaps (MVP wasm
 //! has no bswap or bit reverse). None of them touches NZCV.
@@ -239,12 +239,22 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
             cm.set(e, o.a);
         },
         .umulh, .smulh => {
-            mulhu(e, o.b, o.c);
-            if (o.h == .smulh) {
-                mulCorr(e, o.b, o.c);
-                mulCorr(e, o.c, o.b);
+            if (e.wide_mul) {
+                cm.get(e, o.b);
+                cm.get(e, o.c);
+                // i64.mul_wide_s/u pushes the low half first, then the high half.
+                e.op(0xfc);
+                e.uleb(if (o.h == .smulh) 0x15 else 0x16);
+                cm.set(e, o.a);
+                e.op(W.drop);
+            } else {
+                mulhu(e, o.b, o.c);
+                if (o.h == .smulh) {
+                    mulCorr(e, o.b, o.c);
+                    mulCorr(e, o.c, o.b);
+                }
+                cm.set(e, o.a);
             }
-            cm.set(e, o.a);
         },
         .udiv => { // c == 0: 0 (d = w32: the low halves)
             const t = cm.l_t;
@@ -494,6 +504,83 @@ test "a64 jit bits: umulh" {
 }
 test "a64 jit bits: smulh" {
     try kt.kind(.smulh, Rel(wSmulh), .{});
+}
+// Check the wide lowering even on hosts that cannot instantiate it.
+test "a64 jit bits: emit signed and unsigned wide multiply" {
+    if (!jc.enabled) return error.SkipZigTest;
+    const mach = @import("../machine.zig");
+    var m = try mach.Machine.init(std.testing.allocator);
+    defer m.deinit();
+    const buf = &m.cpu.priv.jit.buf;
+    const block = std.mem.zeroes(@import("../../emu/kwemu.zig").Block);
+    for ([_]ops.H{ .umulh, .smulh }, [_]u8{ 0x16, 0x15 }) |kind, opcode| {
+        var e: Emit = .{ .buf = buf, .mem32 = false, .wide_mul = true };
+        jit.emitOp(&e, .{ .h = kind, .a = 2, .b = 0, .c = 1 }, 0, 0, &block, false);
+        try std.testing.expectEqualSlices(u8, &.{
+            W.local_get, @intCast(cm.local(0)), W.local_get, @intCast(cm.local(1)),
+            0xfc,        opcode,                W.local_set, @intCast(cm.local(2)),
+            W.drop,
+        }, buf[0..e.pos]);
+    }
+}
+
+test "a64 jit bits: high multiply with and without wide Wasm instructions" {
+    if (!jc.enabled) return error.SkipZigTest;
+    const t = std.testing;
+    const mach = @import("../machine.zig");
+    var m = try mach.Machine.init(t.allocator);
+    defer m.deinit();
+    m.code(kt.code_va, &.{
+        0x9bc1_7c02, // umulh x2, x0, x1
+        0x1400_03ff, // b to the following page
+    });
+    m.code(kt.code_va + 4096, &.{
+        0x9b41_7c00, // smulh x0, x0, x1 (overwrites one operand)
+        0x1400_03ff, // b out of the region
+    });
+
+    const st = &m.cpu.priv.jit;
+    const host_caps = st.caps;
+    // A supporting host also exercises the fallback. An older host can only run it.
+    const modes: []const bool = if (host_caps & jc.cap_wide_mul != 0) &.{ true, false } else &.{false};
+    for (modes) |wide| {
+        m.cpu.resetCache();
+        st.caps = if (wide) host_caps else host_caps & ~jc.cap_wide_mul;
+        st.max_bytes = 0;
+        // Make the one-way branch target a region candidate before the first
+        // block compiles. With cap_v2 the two members live in distinct functions.
+        _ = try m.cpu.lookupIn(@import("../tier.zig").Blocks, kt.code_va + 4096);
+        const compiles = st.compiles;
+        const members = st.members_total;
+        const entries = st.entries;
+        const handbacks = st.handbacks;
+        const min = 0x8000_0000_0000_0000;
+        const max = std.math.maxInt(u64);
+        const Case = struct { lhs: u64, rhs: u64, unsigned: u64, signed: u64 };
+        const cases = [_]Case{
+            .{ .lhs = max, .rhs = max, .unsigned = max - 1, .signed = 0 },
+            .{ .lhs = min, .rhs = min, .unsigned = min >> 1, .signed = min >> 1 },
+            .{ .lhs = max, .rhs = min - 1, .unsigned = min - 2, .signed = max },
+            .{ .lhs = min, .rhs = 0, .unsigned = 0, .signed = 0 },
+        };
+        for (cases) |case| {
+            m.regs.pc = kt.code_va;
+            m.regs.x[0] = case.lhs;
+            m.regs.x[1] = case.rhs;
+            try t.expectEqual(@as(u32, mach.EV_BUDGET), m.run(4));
+            try t.expectEqual(kt.code_va + 8192, m.regs.pc);
+            try t.expectEqual(case.unsigned, m.regs.x[2]);
+            try t.expectEqual(case.signed, m.regs.x[0]);
+        }
+        try t.expectEqual(compiles + 1, st.compiles);
+        try t.expectEqual(members + 2, st.members_total);
+        try t.expectEqual(entries + cases.len, st.entries);
+        try t.expectEqual(handbacks, st.handbacks);
+        // Both members share one module. Match each op through its local.set and drop.
+        const wasm = st.buf[0..st.max_bytes];
+        try t.expectEqual(wide, std.mem.indexOf(u8, wasm, &.{ 0xfc, 0x16, W.local_set, @intCast(cm.local(2)), W.drop }) != null);
+        try t.expectEqual(wide, std.mem.indexOf(u8, wasm, &.{ 0xfc, 0x15, W.local_set, @intCast(cm.local(0)), W.drop }) != null);
+    }
 }
 test "a64 jit bits: udiv" {
     try kt.kind(.udiv, Rel(wUdiv), .{});

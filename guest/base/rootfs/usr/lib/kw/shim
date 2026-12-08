@@ -76,7 +76,13 @@ link=$bin/$tool
 # installed: ~/.local/bin/TOOL is a program, not a shim that an earlier
 # page wrote there ("# kw-shim N" on line 2), which this replaces.
 installed() { [ -x "$link" ] && ! head -n 2 "$link" 2>/dev/null | grep -q '^# kw-shim [0-9]'; }
-run() { exec 9>&-; exec "$link" "$@"; }
+run() {
+	exec 9>&-
+	if [ "$tool" = claude ]; then
+		export CLAUDE_CODE_NO_FLICKER="${CLAUDE_CODE_NO_FLICKER-1}"
+	fi
+	exec "$link" "$@"
+}
 installed && run "$@"
 
 set -o pipefail

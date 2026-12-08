@@ -10,12 +10,20 @@ import { createServer, type AddressInfo } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import dgram from "node:dgram";
 import { NetStack, UDP_IDLE_MS, ip4, ip4str, type NetBackend, type NetConnectionEvents, type NetDatagramEvents, type NetTunnel } from "../js/core/net.ts";
+import { fold, sum16 } from "../js/core/net-checksum.ts";
 import { RemoteTunnel } from "../js/core/net-tunnel.ts";
 import { wispBackend } from "../js/core/net-wisp.ts";
 import { fetchRoutes } from "../js/core/net-fetch.ts";
 import { directBackend } from "../js/node/net.ts";
 import { acceptWebSocket } from "./ws-server.ts";
 import { GUEST, GUEST_MAC, collect, csum, echoTest, eth, ipv4, mkStack, parse, tcp, udp, until, withWisp } from "./net-helpers.ts";
+
+test("Internet checksum covers short and full-size packets at an odd offset", () => {
+	const bytes = Uint8Array.from({ length: 65537 }, (_, i) => (i * 73 + (i >>> 8)) & 255);
+	for (const len of [20, 512, 513, 1500, 65535, 65536]) {
+		assert.equal(fold(sum16(bytes, 1, len, 271)), csum(bytes, 1, len, 271), `length ${len}`);
+	}
+});
 
 test("ARP for the gateway, none for the guest's own address", () => {
 	const { stack, out } = mkStack({});

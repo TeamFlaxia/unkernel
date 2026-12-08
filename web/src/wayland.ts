@@ -43,7 +43,8 @@
 //   resources, and their stats), host.ts (the toplevels as WM windows:
 //   frames, sizes, tiles, states, focus, moves and resizes, where they are,
 //   their names, icons and launcher apps by app id, close), icons.ts (an
-//   app's icon from the guest, by its app id), state.ts (the shared state:
+//   app's icon from the guest, by its app id), keymap.ts (the keyboard
+//   layout the apps type with: Settings > Keyboard), state.ts (the shared state:
 //   the container, the current wland and its host, waylandFocused()).
 // - The store's Wayland state (store.ts wayland): available (the page listens), attached (the
 //   relay is connected: the Dock's #dock-wayland) and windows (wland's list);
@@ -56,6 +57,7 @@ import type { DndBridge, Wland } from "wland/client";
 import { getGpuLast, gpuSource, handleSource, stats, type Stats } from "./wayland/buffers.ts";
 import { createCopyOut, withholdPaths } from "./wayland/copyout.ts";
 import { createHost } from "./wayland/host.ts";
+import { applyKeymap, initialKeymap, keymapChoice, setKeymapChoice } from "./wayland/keymap.ts";
 import { attachPaste } from "./wayland/paste.ts";
 import { getContainer, getCurrent, getHost, setCurrent, setHost } from "./wayland/state.ts";
 
@@ -111,7 +113,7 @@ export function attachWayland(vm: KernelHandle, log: (line: string) => void): ((
 		const vk = KW.config.wlGpu ? vm.vk : undefined;
 		const what = [gpu && "GPU buffers by resource: guest GL's renderer", vk && "external buffers: guest Vulkan's renderer"].filter(Boolean).join("; ");
 		log(`[host] wayland: the relay connected (vsock port ${WAYLAND_PORT}); loading wland${what ? ` (${what})` : ""}`);
-		const [W, { default: wasm }] = await Promise.all([import("wland/client"), import("wland/wland.wasm?url")]);
+		const [W, { default: wasm }, km] = await Promise.all([import("wland/client"), import("wland/wland.wasm?url"), initialKeymap(log)]);
 		if (stopped) return;
 		const container = getContainer();
 		if (!container) throw new Error("no desktop container");
@@ -127,6 +129,8 @@ export function attachWayland(vm: KernelHandle, log: (line: string) => void): ((
 				link: W.createStreamLink(link),
 				buffers: handleSource(vm),
 				...(gpu || vk ? { gpu: gpuSource(gpu, vk, log) } : {}),
+				// The keyboard layout (wayland/keymap.ts): none for US, the core's own.
+				...(km.keymap ? { keymap: km.keymap } : {}),
 				// The page's WM owns the windows (see the top; wayland/host.ts).
 				decorations: "server",
 				autoFocus: false,
@@ -174,7 +178,11 @@ export function attachWayland(vm: KernelHandle, log: (line: string) => void): ((
 		const wl: Wland = { ...started, dispose() { unPaste(); started.dispose(); dnd?.dispose(); hosted.dispose(); if (getHost() === hosted) setHost(null); } };
 		// Stopped while wland loaded: this kernel is gone, and a later one may have its own.
 		if (stopped) wl.dispose();
-		else setCurrent(mine = wl);
+		else {
+			setCurrent(mine = wl);
+			// The layout was changed while wland loaded.
+			if (keymapChoice() !== km.choice) void applyKeymap(log);
+		}
 		loading = false;
 	};
 	void (async () => {
@@ -245,4 +253,8 @@ export const waylandApi = {
 	stats: (): Stats => ({ ...stats }),
 	/** wland's engine.externalBuffers() on the current link: true (Vulkan apps present by external buffers), false (not offered), null (no link settled). */
 	externalBuffers: (): boolean | null => getCurrent()?.engine.externalBuffers() ?? null,
+	/** The keyboard layout choice (wayland/keymap.ts: "auto" or an xkb name), as Settings > Keyboard shows it. */
+	layout: (): string => keymapChoice(),
+	/** Choose it, as Settings > Keyboard does (kept, and sent to the apps at once). */
+	setLayout: (choice: string): void => setKeymapChoice(choice),
 };

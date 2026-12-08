@@ -159,7 +159,7 @@ try {
 	await send("Runtime.enable");
 	await send("Network.enable");
 	// Guest GL by default: no ?gl=1.
-	const url = `${base}/?distro=debian&data=0${cpus !== "0" ? `&cpus=${cpus}` : ""}&mem=1024&autosuspend=0&askleave=0&autohide=0${inline ? "&worker=0" : ""}${gpu ? "" : "&gpu=0"}${eager ? "&glload=eager" : ""}`;
+	const url = `${base}/?distro=debian&data=0${cpus !== "0" ? `&cpus=${cpus}` : ""}&mem=1024&autosuspend=0&askleave=0&desktop=unkernel${inline ? "&worker=0" : ""}${gpu ? "" : "&gpu=0"}${eager ? "&glload=eager" : ""}`;
 	say(`open ${url}`);
 	await send("Page.navigate", { url });
 	for (let i = 0; i < 600 && !(await evaluate("typeof globalThis.KW?.ready === 'function' && !!globalThis.KW.config").catch(() => false)); i++) await sleep(200);

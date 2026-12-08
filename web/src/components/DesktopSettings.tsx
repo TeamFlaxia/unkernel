@@ -13,12 +13,9 @@
 //   wallpaper; a photo shows a spinner until it has loaded, and a quiet line
 //   if it did not.
 // - Photo (while the wallpaper is Random or a photo): Dim and Blur.
-// - Console: "Hide the console after boot" (autohide.ts; prefs.ts
-//   kw.hideConsole, default on).
 // More desktop options go in as further groups (an H3 and their controls)
 // in DesktopSettings below.
 import { useState, type ReactNode } from "react";
-import { AUTO_HIDE_MS, hideConsolePref, setHideConsolePref } from "../autohide.ts";
 import {
 	DIM_MAX, PHOTOS, PRESETS, keepRandom, morePhotos, nextRandom, photoLink, setBlur, setDim, setWallpaper, thumbUrl, useDesktop, wallpaperKey,
 	type Photo, type Wallpaper,
@@ -26,7 +23,7 @@ import {
 import { useAppVisible } from "../sysapps.ts";
 import { H3, useSection } from "./AppShell.tsx";
 import { PinIcon, ShuffleIcon } from "./icons.tsx";
-import { Theme } from "./Options.tsx";
+import { DesktopTheme, Theme } from "./Options.tsx";
 
 /** The default wallpaper in a thumbnail: style.css's #app gradient and #desktop mark. */
 const DEFAULT_THUMB = {
@@ -37,13 +34,13 @@ const Spinner = () => <span className="size-4 animate-spin rounded-full border-2
 export function DesktopSettings() {
 	return (
 		<>
+			<DesktopTheme />
 			<Theme />
 			<H3>Wallpaper</H3>
 			<Builtins />
 			<H3>Photos</H3>
 			<Photos />
 			<PhotoOptions />
-			<ConsoleOptions />
 		</>
 	);
 }
@@ -171,26 +168,6 @@ function PhotoOptions() {
 					<span className={blur ? "text-fg" : ""}>Blur</span>
 				</label>
 			</div>
-		</>
-	);
-}
-
-/** Hide the console after boot (autohide.ts): a checkbox like Blur's, kept in this browser. */
-function ConsoleOptions() {
-	const [on, setOn] = useState(hideConsolePref);
-	return (
-		<>
-			<H3>Console</H3>
-			<label className="flex w-fit cursor-pointer items-center gap-2 text-muted select-none hover:text-fg">
-				<input id="desktop-hide-console" type="checkbox" checked={on} onChange={(e) => { const v = e.currentTarget.checked; setHideConsolePref(v); setOn(v); }} className="peer sr-only" />
-				<span aria-hidden="true" className="whitespace-pre peer-focus-visible:outline-2 peer-focus-visible:outline-accent">
-					<span className="text-faint">[</span><span className={on ? "text-ok" : ""}>{on ? "x" : " "}</span><span className="text-faint">]</span>
-				</span>
-				<span className={on ? "text-fg" : ""}>Hide the console after boot</span>
-			</label>
-			<p className="mt-2.5 font-sans text-[12px] text-faint">
-				Untouched for {AUTO_HIDE_MS / 1000} s once the system runs, the console goes into its Dock tile. Not on phones, in safe mode or after a resume.
-			</p>
 		</>
 	);
 }

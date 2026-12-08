@@ -233,7 +233,28 @@ comptime {
     std.debug.assert(@typeInfo(H).@"enum".fields.len <= 192); // kwemu.max_ops
 }
 
-pub const Decoded = struct { op: Op, ends: bool = false };
+/// One decoded instruction: the op's first 8 bytes (h, a..g) as one
+/// integer, its imm, and whether it ends a block. A packed struct is an
+/// integer to LLVM, so the decoder's many return paths stay in registers;
+/// a struct holding an `Op` goes through stack temporaries and byte-wise
+/// copies.
+pub const Decoded = packed struct {
+    lo: u64,
+    imm: u64 = 0,
+    ends: bool = false,
+
+    pub inline fn op(d: Decoded) Op {
+        return @bitCast([2]u64{ d.lo, d.imm });
+    }
+    pub inline fn h(d: Decoded) H {
+        return @enumFromInt(@as(u8, @truncate(d.lo)));
+    }
+};
+/// The first 8 bytes of an op (h, a..g) as a little-endian integer.
+pub inline fn opLo(h: H, a: u8, b: u8, cc: u8, d: u8, e: u8, f: u8, g: u8) u64 {
+    return @as(u64, @intFromEnum(h)) | @as(u64, a) << 8 | @as(u64, b) << 16 | @as(u64, cc) << 24 |
+        @as(u64, d) << 32 | @as(u64, e) << 40 | @as(u64, f) << 48 | @as(u64, g) << 56;
+}
 
 /// Whether `h` is a side exit (taken: the block is left).
 pub inline fn isSide(h: H) bool {
@@ -295,7 +316,7 @@ inline fn w32(sf: bool) u8 {
 }
 
 fn mk(h: H, a: u8, b: u8, cc: u8, d: u8, e: u8, f: u8, g: u8, imm: u64) Decoded {
-    return .{ .op = .{ .h = h, .a = a, .b = b, .c = cc, .d = d, .e = e, .f = f, .g = g, .imm = imm } };
+    return .{ .lo = opLo(h, a, b, cc, d, e, f, g), .imm = imm };
 }
 fn ends(d: Decoded) Decoded {
     var r = d;
@@ -303,17 +324,10 @@ fn ends(d: Decoded) Decoded {
     return r;
 }
 pub fn generic(inst: u32, pc: u64, end: bool) Decoded {
-    return .{ .op = .{
-        .h = .generic,
-        .d = @truncate(inst),
-        .e = @truncate(inst >> 8),
-        .f = @truncate(inst >> 16),
-        .g = @truncate(inst >> 24),
-        .imm = pc,
-    }, .ends = end };
+    return .{ .lo = @as(u64, @intFromEnum(H.generic)) | @as(u64, inst) << 32, .imm = pc, .ends = end };
 }
 fn nop() Decoded {
-    return .{ .op = .{ .h = .nop } };
+    return .{ .lo = @intFromEnum(H.nop) };
 }
 fn movi(rd: u8, v: u64) Decoded {
     return mk(.movi, rd, 0, 0, 0, 0, 0, 0, v);
@@ -636,8 +650,9 @@ pub fn xzrLoad(inst: u32, pc: u64) ?Op {
     if (bits(inst, 28, 25) & 0b0101 != 0b0100) return null; // not a load/store
     if (inst & 0xbe00_0000 == 0x0c00_0000 or inst & 0x3f00_0000 == 0x0800_0000) return null;
     const d = if (inst & 0x3b00_0000 == 0x1800_0000) literalZ(inst, pc, true) else if (inst & 0x3800_0000 == 0x2800_0000) pairZ(inst, pc, true) else if (inst & 0x3800_0000 == 0x3800_0000) singleZ(inst, pc, true) else return null;
-    return switch (d.op.h) {
-        .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w, .ldr8_r, .ldr16_r, .ldr32_r, .ldr64_r, .ldp32, .ldp64, .ldp32_w, .ldp64_w => if (d.op.a == zr or d.op.c == zr and (d.op.h == .ldp32 or d.op.h == .ldp64 or d.op.h == .ldp32_w or d.op.h == .ldp64_w)) d.op else null,
+    const o = d.op();
+    return switch (o.h) {
+        .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w, .ldr8_r, .ldr16_r, .ldr32_r, .ldr64_r, .ldp32, .ldp64, .ldp32_w, .ldp64_w => if (o.a == zr or o.c == zr and (o.h == .ldp32 or o.h == .ldp64 or o.h == .ldp32_w or o.h == .ldp64_w)) o else null,
         else => null,
     };
 }

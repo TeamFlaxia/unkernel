@@ -21,8 +21,9 @@
 // - USB devices: WebUSB devices on the guest's root hub (at once: usb.ts);
 // - Desktop: the wallpaper and its dim and blur (at once, DesktopSettings.tsx);
 // - Session: suspend in the background, ask before closing;
-// - Keyboard: the shortcuts (keys.ts COMMANDS), under the keyboard the
-//   shortcuts HUD draws (KeysHud.tsx Keyboard, not on phones);
+// - Keyboard: the layout Wayland apps type with (at once: wayland/keymap.ts),
+//   the shortcuts (keys.ts COMMANDS), under the keyboard the shortcuts HUD
+//   draws (KeysHud.tsx Keyboard, not on phones);
 // - About: the build and the credits (About.tsx).
 // A section with options changed since this boot has a dot in the list.
 // Footer, from every section: what changed, Suspend (Resume once suspended)
@@ -30,7 +31,7 @@
 // this boot's.
 // Rendered all the time (into its element, sysapps.ts), so its ids are always in
 // the document, as the old dialog's were.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KW } from "../kw.ts";
 import { connectSerial, disconnectSerial, useSerial } from "../serial.ts";
 import { addBluetoothDevice, forgetBluetoothDevice, parseUuids, setBluetoothAdapter, setBluetoothUuids, useBluetooth, type AdapterId, type BluetoothView } from "../bluetooth.ts";
@@ -44,7 +45,9 @@ import { APPLE, CHORD, COMMANDS, DIALOG_KEYS, PREFIX, directKeys, keyFor } from 
 import { ui$, useStore, type Tab } from "../store.ts";
 import { exitPending } from "../tailscale.ts";
 import { AboutInfo } from "./About.tsx";
-import { AppShell, H3, K, type SectionDef } from "./AppShell.tsx";
+import { AppShell, H3, K, useSection, type SectionDef } from "./AppShell.tsx";
+import { useAppVisible } from "../sysapps.ts";
+import { KEYMAP_AUTO, layoutName, loadKeymapChoices, setKeymapChoice, useKeymap } from "../wayland/keymap.ts";
 import { Keyboard } from "./KeysHud.tsx";
 import { DesktopSettings } from "./DesktopSettings.tsx";
 import { BluetoothIcon, DiskIcon, DisplayIcon, KeysIcon, LayersIcon, MemIcon, PauseIcon, PlugIcon, PreviewIcon, Triangle, UsbIcon, WallpaperIcon } from "./icons.tsx";
@@ -60,7 +63,7 @@ const SECTIONS: SectionDef[] = [
 	{ id: "serial", name: "Serial ports", icon: <PlugIcon />, desc: "This browser's serial devices as the guest's /dev/ttyACM ports. Applied at once." },
 	{ id: "bluetooth", name: "Bluetooth", icon: <BluetoothIcon />, desc: "The guest's Bluetooth adapter, and the devices it can find. Applied at once." },
 	{ id: "usb", name: "USB devices", icon: <UsbIcon />, desc: "This browser's USB devices on the guest's USB ports. Applied at once." },
-	{ id: "desktop", name: "Desktop", icon: <WallpaperIcon size={14} />, desc: "The theme, the wallpaper and the console after boot. Applied at once." },
+	{ id: "desktop", name: "Desktop", icon: <WallpaperIcon size={14} />, desc: "The desktop, the theme and the wallpaper. Applied at once." },
 	{ id: "session", name: "Session", icon: <PauseIcon size={14} />, desc: "Saving the running system when the tab is hidden or closed." },
 	{ id: "keys", name: "Keyboard", icon: <KeysIcon />, desc: <>Shortcuts work anywhere: {PREFIX}, then a key.</> },
 	{ id: "about", name: "About", icon: <Triangle size={12} /> },
@@ -362,9 +365,37 @@ function PreviewOpen() {
 	);
 }
 
+/** The layout Wayland apps type with (wayland/keymap.ts); applied at once, outside the Options form. */
+function KeyboardLayout() {
+	const v = useKeymap();
+	// The layouts' list (a chunk of its own) loads once the section has been seen (it is rendered all the time, hidden).
+	const section = useSection("settings"), visible = useAppVisible("settings");
+	useEffect(() => { if (section === "keys" && visible) loadKeymapChoices(); }, [section, visible]);
+	const auto = v.detected === undefined ? "Auto" : `Auto: ${v.detected ? layoutName(v.detected) : "English (US)"}`;
+	const names = v.layouts ? Object.keys(v.layouts) : v.choice === KEYMAP_AUTO ? [] : [v.choice];
+	return (
+		<div className="flex max-w-sm flex-col gap-1.5">
+			<div className="flex items-baseline justify-between gap-3 text-[11.5px] text-faint">
+				<label htmlFor="kb-layout">Layout of Wayland apps</label>
+				<span>applies at once</span>
+			</div>
+			<select id="kb-layout" value={v.choice} onFocus={loadKeymapChoices} onChange={(e) => setKeymapChoice(e.currentTarget.value)} aria-describedby="kb-layout-note" className="field h-8 w-full min-w-0 px-2 text-[12.5px]">
+				<option value={KEYMAP_AUTO}>{auto}</option>
+				{names.map((n) => <option key={n} value={n}>{layoutName(n)}</option>)}
+			</select>
+			<small id="kb-layout-note" className="text-[11.5px] text-faint">
+				What each key types in the apps' windows (foot, Firefox, GTK apps): set it to this computer's layout. Auto follows the browser's where it tells (Chrome, Edge), else English (US).
+				Terminals type what the browser gives them.
+			</small>
+		</div>
+	);
+}
+
 function KeysHelp() {
 	return (
 		<>
+			<H3>Layout</H3>
+			<KeyboardLayout />
 			<H3>Anywhere: {PREFIX}, then a key</H3>
 			<div className="mb-4 max-sm:hidden"><Keyboard /></div>
 			<dl className="grid grid-cols-[minmax(84px,auto)_minmax(108px,auto)_1fr] gap-x-4 gap-y-1.5 max-sm:grid-cols-[minmax(72px,auto)_1fr]">

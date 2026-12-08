@@ -6,6 +6,7 @@
 // returns a field gets the same reference until that field changes. The
 // terminals' state is termtabs.ts's, the windows' wm.ts's.
 import { useSyncExternalStore } from "react";
+import { createStore, type Store } from "./core/index.ts";
 import type { KWError } from "./kw.ts";
 import type { TailscaleExitNodeStatus, TailscaleExitStatus, TailscaleState } from "./sdk.ts";
 
@@ -278,25 +279,8 @@ export interface Options {
 	tsexit: string;
 }
 
-type Listener = () => void;
-
-export function createStore<T extends object>(init: T) {
-	let s = init;
-	const listeners = new Set<Listener>();
-	return {
-		get: (): T => s,
-		set(patch: Partial<T> | ((s: T) => Partial<T>)) {
-			s = { ...s, ...(typeof patch === "function" ? patch(s) : patch) };
-			for (const l of listeners) l();
-		},
-		subscribe(l: Listener) {
-			listeners.add(l);
-			return () => { listeners.delete(l); };
-		},
-	};
-}
-
-export type Store<T extends object> = ReturnType<typeof createStore<T>>;
+/** The core's store (core/store.ts), which the page's other stores use too. */
+export { createStore, type Store };
 
 let store: Store<UiState> | null = null;
 

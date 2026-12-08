@@ -293,6 +293,7 @@ function CpuCard({ st }: { st: StatsState }) {
 				["load 1 · 5 · 15", load ? `${load.one.toFixed(2)} · ${load.five.toFixed(2)} · ${load.fifteen.toFixed(2)}` : "–"],
 				["tasks", load ? `${load.running} of ${fmtCount(load.tasks)}` : "–"],
 				d?.ctxt != null && ["switches", `${fmtCount(d.ctxt)}/s`],
+				!!d?.wasi && ["WASI programs", `${pct(d.wasi)} of one CPU`],
 			]} />
 		</Card>
 	);

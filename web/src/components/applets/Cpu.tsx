@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
 // The CPU applet (#tb-cpu, its panel #tb-cpu-panel). The item: a chip and a
-// bar filled to the share of the guest's CPUs busy (amber from 85 %, red
-// from 95 %), the share, the load and the CPU count in its tooltip. The
-// panel: the share as its pill, the busy history (Charts.tsx Spark, the
-// last three minutes), each CPU's share with several, the load averages,
-// the CPUs, the tasks, the guest's context switches and the host's JIT
-// compiles (and kwemu's instruction rate on a stats kernel) per second,
-// then the busiest user processes. Monitor (the header) opens System's Overview,
+// bar filled to the share of the guest's CPUs busy, its WASI programs
+// counted (stats.ts Derived.cpu; amber from 85 %, red from 95 %), the
+// share, the load, the CPU count and the WASI programs' share in its
+// tooltip. The panel: the share as its pill, the busy history (Charts.tsx
+// Spark, the last three minutes), each CPU's share with several, the load
+// averages, the CPUs, the tasks, the guest's context switches and the
+// host's JIT compiles (and kwemu's instruction rate on a stats kernel) per
+// second, the WASI programs' share of one CPU while they run, then the
+// busiest user processes. Monitor (the header) opens System's Overview,
 // Settings opens Settings' Machine section.
 import { fmtCount, fmtPct, plural } from "../../format.ts";
 import { KW } from "../../kw.ts";
@@ -22,9 +24,9 @@ import { CHART_H, guestOf, idlePill, ProcList, whyNot } from "./Resource.tsx";
 export function CpuItem(props: AppletItemProps) {
 	const st = useStats("lite");
 	const g = guestOf(st);
-	const cpu = g?.derived.cpu ?? null, load = g?.raw.load ?? null, n = g?.raw.stat?.cpus.length ?? 0;
+	const cpu = g?.derived.cpu ?? null, load = g?.raw.load ?? null, n = g?.raw.stat?.cpus.length ?? 0, wasi = g?.derived.wasi;
 	const why = st.idle ? `not sampled (${st.idle})` : "waiting for the guest";
-	const title = cpu != null ? `CPU ${fmtPct(cpu)}${load ? ` · load ${load.one.toFixed(2)}` : ""}${n > 1 ? ` · ${n} CPUs` : ""}` : g ? "CPU: measuring…" : `CPU: ${why}`;
+	const title = cpu != null ? `CPU ${fmtPct(cpu)}${load ? ` · load ${load.one.toFixed(2)}` : ""}${n > 1 ? ` · ${n} CPUs` : ""}${wasi ? ` · WASI programs ${fmtPct(wasi)} of one CPU` : ""}` : g ? "CPU: measuring…" : `CPU: ${why}`;
 	return (
 		<AppletButton id="cpu" title={title} tone={shareTone(cpu)} meter {...props}>
 			<CpuIcon size={ICON} /><Bars values={[cpu]} />
@@ -51,6 +53,7 @@ export function CpuPanel(props: PopoverProps) {
 					["CPUs", `${plural(n, "CPU")}${cfg.worker ? ", Web Workers" : ""}`],
 					["Tasks", load ? `${load.running} running of ${fmtCount(load.tasks)}` : "–"],
 					d?.ctxt != null && ["Context switches", `${fmtCount(d.ctxt)}/s`],
+					!!d?.wasi && ["WASI programs", `${fmtPct(d.wasi)} of one CPU`],
 					jit != null && ["JIT compiles", `${fmtCount(jit)}/s`],
 					mips != null && ["Instructions", `${fmtCount(mips)} M/s`],
 				]} />

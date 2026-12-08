@@ -86,6 +86,8 @@
 // Open (Show for a tab of a shared window; a group's: its stack), then Move
 // Left, Move Right (the order of the pins) and Remove from Dock, and keeps
 // them while it is dimmed.
+// The tiles' helpers (their menus, clicks, dots and notes, tileRect()) are
+// exported for a desktop theme's own strip (themes/types.ts Dock).
 //
 // A group's stack (useStackHover, DockStack.tsx), with a mouse (pointerType
 // "mouse"; touch and pens tap, as below):
@@ -152,12 +154,12 @@ import { Menu, type MenuClose, type MenuEntry } from "./Menu.tsx";
 const keepFocus = (e: MouseEvent<HTMLElement>) => e.preventDefault();
 
 /** A window's running dot: its status, dim while minimized. */
-const dotOf = (w: WmWindow): "on" | "dim" | "busy" | "error" =>
+export const dotOf = (w: WmWindow): "on" | "dim" | "busy" | "error" =>
 	w.status === "error" ? "error" : w.status === "busy" ? "busy" : w.minimized ? "dim" : "on";
 
 /** A tile's context menu (Menu.tsx): its header and items, built when it renders; null: none (its window is gone). */
-interface TileMenu { header: string; items: MenuEntry[] }
-type MenuBuild = () => TileMenu | null;
+export interface TileMenu { header: string; items: MenuEntry[] }
+export type MenuBuild = () => TileMenu | null;
 /** Opens a tile's menu against the tile (the Dock's state). */
 const DockMenu = createContext<((el: HTMLElement, build: MenuBuild) => void) | null>(null);
 
@@ -195,7 +197,7 @@ function useTileMenu(build: MenuBuild | undefined, click: (e: MouseEvent<HTMLBut
  * `header`: its title (else the window's); `open`: a pinned tile's Open
  * while it has no window (else no menu then).
  */
-function windowMenu(id: string, header?: string, open?: () => void, more?: () => MenuEntry[]): MenuBuild {
+export function windowMenu(id: string, header?: string, open?: () => void, more?: () => MenuEntry[]): MenuBuild {
 	return () => {
 		const extra = more?.() ?? [];
 		const items = windowItems(id, { first: [{ label: "Show", run: () => showWindow(id) }], more: extra });
@@ -210,7 +212,7 @@ function windowMenu(id: string, header?: string, open?: () => void, more?: () =>
  * to pass) and Remove from Dock. None for what cannot be pinned (a hidden
  * app) or a window that stands for no app.
  */
-function dockItems(t: PinTarget | undefined): MenuEntry[] {
+export function dockItems(t: PinTarget | undefined): MenuEntry[] {
 	if (!t || !(t.group ? canPinGroup(t.group) : canPin(t.app))) return [];
 	const n = pinned().length, i = pinIndex(t);
 	if (i < 0) return [{ label: "Keep in Dock", run: () => pin(t) }];
@@ -225,7 +227,7 @@ function dockItems(t: PinTarget | undefined): MenuEntry[] {
 }
 
 /** A pinned app's tile menu: its window's (windowMenu), else Show (a tab of a shared window) or Open (`open`), with dockItems(). */
-function pinMenu(app: App, open: () => void): MenuBuild {
+export function pinMenu(app: App, open: () => void): MenuBuild {
 	return () => {
 		const w = appWindow(app);
 		if (w) return windowMenu(w.id, w.appId === WAYLAND ? windowName(w) : app.title, undefined, () => dockItems({ app }))();
@@ -236,11 +238,11 @@ function pinMenu(app: App, open: () => void): MenuBuild {
 }
 
 /** A tile's note for an install: "installing 40%", "install failed". */
-const installNote = (inst: Install | undefined): string =>
+export const installNote = (inst: Install | undefined): string =>
 	!inst ? "" : inst.state === "failed" ? "install failed" : `installing${inst.progress === null ? "" : ` ${Math.round(inst.progress * 100)}%`}`;
 
 /** A tile's note from its parts, those set: "2 terminals, minimized". */
-const notes = (...parts: Array<string | false | undefined>): string => parts.filter(Boolean).join(", ");
+export const notes = (...parts: Array<string | false | undefined>): string => parts.filter(Boolean).join(", ");
 
 /**
  * A Dock tile: a rounded face with the icon, a running dot under it when `dot` is set; `title`: its name
@@ -300,7 +302,7 @@ const Sep = () => <span aria-hidden="true" className="dock-sep" />;
  * no tile; null while the Dock is not shown (the on-screen keyboard). Where it
  * will rest while the Dock slides in; below the page while it is hidden.
  */
-function tileRect(id: string): DOMRect | null {
+export function tileRect(id: string): DOMRect | null {
 	const r = drawnTileRect(id);
 	return r && new DOMRect(r.left, r.top - slideOffset(), r.width, r.height);
 }
@@ -331,18 +333,18 @@ function slideOffset(): number {
 }
 
 /** Show window w (minimize it when it has the focus already). */
-function activate(w: WmWindow): void {
+export function activate(w: WmWindow): void {
 	const s = wm$.get();
 	if (!w.minimized && s.focused === w.id && !s.compact) { wm.minimize(w.id); return; }
 	showWindow(w.id);
 }
 
 /** Why a pinned app that is not running cannot start now, or null. */
-const whyNot = (app: App, running: boolean): string | null =>
+export const whyNot = (app: App, running: boolean): string | null =>
 	!isPageApp(app) && !running ? "opens once the system is running" : unavailable(app);
 
 /** A pinned tile's click: its window as a window tile's click (activate()), its tab, else launch the app (or say why not). */
-function openPinned(app: App): void {
+export function openPinned(app: App): void {
 	const w = appWindow(app);
 	if (w) { activate(w); return; }
 	const n = appTab(app);
@@ -359,7 +361,7 @@ const GRAY = "#52525b";
  * (the fan's app glyphs would be a few px wide here), two cards in its first
  * apps' colours tilted out behind it, so it reads as a stack.
  */
-function GroupFace({ g }: { g: Group }) {
+export function GroupFace({ g }: { g: Group }) {
 	const behind = groupApps(g).slice(0, 2);
 	return (
 		<span aria-hidden="true" className="dock-fan">
@@ -370,20 +372,20 @@ function GroupFace({ g }: { g: Group }) {
 }
 
 /** A group's app runs: a page app's window is open, or a terminal is named after it. */
-const groupLive = (g: Group, terms: { name?: string }[]): boolean =>
+export const groupLive = (g: Group, terms: { name?: string }[]): boolean =>
 	groupApps(g).some((a) => (isPageApp(a) ? !!appWindow(a) : terms.some((x) => x.name === a.id)));
 
 /** A tab's dot (a terminal app in a shared Terminal window): its state, dim while its window is minimized. */
-function tabDot(state: "opening" | "open" | "ended" | undefined, w: WmWindow | undefined): "on" | "dim" | "busy" | "error" {
+export function tabDot(state: "opening" | "open" | "ended" | undefined, w: WmWindow | undefined): "on" | "dim" | "busy" | "error" {
 	return state === "ended" ? "error" : state === "opening" ? "busy" : w?.minimized ? "dim" : "on";
 }
 
 /** A window tile's note: its tab count, its status. */
-const windowNote = (w: WmWindow, tabs: number): string =>
+export const windowNote = (w: WmWindow, tabs: number): string =>
 	notes(tabs > 1 && `${tabs} terminals`, w.status === "busy" && "starting", w.status === "error" && "ended", w.minimized && "minimized");
 
 /** A window tile's Keep in Dock: for a window that stands for an app not kept (windowApp(), read when the menu is built). */
-function keepItems(id: string): MenuEntry[] {
+export function keepItems(id: string): MenuEntry[] {
 	const app = windowApp(id);
 	return canPin(app) && !isPinned({ app }) ? dockItems({ app }) : [];
 }
