@@ -143,8 +143,30 @@ jobs:
               echo
               echo "**Merge with a merge commit.** Squashing or rebasing drops the common ancestor with upstream, and the next sync conflicts on everything."
             } > /tmp/pr.md
-            gh pr create --base main --head "$BRANCH" --title "Merge upstream/main" --body-file /tmp/pr.md
-            number=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+            # gh pr create uses GraphQL, which the Actions token is refused
+            # for; the REST endpoint reports the real reason.
+            if ! gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" \
+              -f title="Merge upstream/main" -f head="$BRANCH" -f base=main \
+              -f body="$(cat /tmp/pr.md)" > /tmp/pr.json 2>/tmp/pr.err; then
+              {
+                echo "The daily upstream sync pushed \`$BRANCH\` but could not open the pull request."
+                echo
+                echo '```'
+                cat /tmp/pr.err
+                echo '```'
+                echo
+                echo "Open it by hand: https://github.com/$GITHUB_REPOSITORY/compare/main...$BRANCH"
+              } > /tmp/pr-issue.md
+              number=$(gh issue list --state open --limit 100 --json number,title \
+                --jq '[.[] | select(.title == "[upstream-sync] pull request failed") | .number][0] // empty')
+              if [ -n "$number" ]; then
+                gh issue comment "$number" --body-file /tmp/pr-issue.md
+              else
+                gh issue create --title "[upstream-sync] pull request failed" --body-file /tmp/pr-issue.md
+              fi
+              exit 0
+            fi
+            number=$(jq -r .number /tmp/pr.json)
           fi
           if [ -z "$(gh pr view "$number" --json autoMergeRequest --jq '.autoMergeRequest // empty')" ]; then
             gh pr merge "$number" --auto --merge
