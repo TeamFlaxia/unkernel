@@ -27,6 +27,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
+  actions: write # dispatch CI on the sync branch and the release on main
 
 concurrency:
   group: upstream-sync
@@ -163,10 +164,23 @@ jobs:
               -f title="[upstream-sync] pull request failed" -f body="$(cat /tmp/pr-issue.md)"
             exit 0
           fi
-          # Auto-merge is a GraphQL mutation the Actions token is refused for,
-          # so wait for the checks and merge with the REST endpoint instead.
-          if gh pr checks "$number" --watch --fail-fast; then
-            gh pr merge "$number" --merge
-          else
-            echo "::warning::checks did not pass; leaving pull request #$number open"
+          # A pull request pushed by the Actions token leaves its
+          # pull_request run in action_required, so run CI on the branch with
+          # workflow_dispatch (an event GITHUB_TOKEN may trigger) and merge
+          # once it passes. The merge's push event is not delivered either,
+          # so dispatch the release too.
+          gh workflow run ci.yml --ref "$BRANCH"
+          run=""
+          for _ in $(seq 1 30); do
+            run=$(gh run list --workflow ci.yml --branch "$BRANCH" --limit 5 \
+              --json databaseId,conclusion \
+              --jq '[.[] | select(.conclusion != "action_required")][0].databaseId // empty')
+            [ -n "$run" ] && break
+            sleep 10
+          done
+          if [ -z "$run" ] || ! gh run watch "$run" --exit-status; then
+            echo "::warning::CI did not pass; leaving pull request #$number open"
+            exit 0
           fi
+          gh pr merge "$number" --merge
+          gh workflow run release.yml --ref main
