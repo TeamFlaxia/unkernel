@@ -10,7 +10,7 @@
 // js/core/gl-gpu.ts, passed to the page); 1 otherwise; 2 when it could not
 // run (no build, no browser, timeout). Prints the page's JSON result.
 //
-//   node gl/wasm/test/check.mjs [--out DIR] [--browser BIN] [--timeout S] [--keep-log] [--glcheck]
+//   node gl/wasm/test/check.mjs [--out DIR] [--browser BIN] [--timeout S] [--keep-log] [--glcheck] [--gpu[=gl]]
 //
 //   --out DIR      the build to test (virgl.mjs, virgl.wasm); default
 //                  $KW_BUILD/gl-wasm or vendor/build/gl-wasm
@@ -87,14 +87,17 @@ const { VIRGL_CAPSETS } = await import(join(root, 'js/core/gl-gpu.ts'));
 const capsets = VIRGL_CAPSETS.map((c) => `${c.id}:${c.version}:${c.size}`).join(',');
 const url = `http://127.0.0.1:${server.address().port}/test/index.html?report=1&capsets=${capsets}${args.includes('--glcheck') ? '&glcheck=1' : ''}`;
 
-// The flags of a WebGL2 that works headless here (ANGLE on SwiftShader).
+// The flags of a WebGL2 that works headless here: ANGLE on SwiftShader by
+// default, on the host's GPU with --gpu (Vulkan) or --gpu=gl (GL).
 // A session bus address inherited from the desktop can make headless Chrome
 // hang on its first http(s) navigation (the page never commits, with no
 // console output); the test browser has no use for it.
 const env = { ...process.env };
 delete env.DBUS_SESSION_BUS_ADDRESS;
+const gpu = opt('--gpu', '');
+const glFlags = gpu === 'gl' ? ['--use-angle=gl-egl'] : gpu ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const chrome = spawn(browser, [
-  '--no-sandbox', '--headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+  '--no-sandbox', '--headless', ...glFlags,
   '--no-first-run', '--disable-gpu-sandbox', `--user-data-dir=${join(outDir, 'chromium-profile')}`,
   url,
 ], { stdio: ['ignore', 'ignore', 'pipe'], env });
