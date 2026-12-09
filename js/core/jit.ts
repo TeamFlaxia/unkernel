@@ -177,6 +177,8 @@ export interface JitHostOptions {
 
 const CAP_AVAILABLE = 1;
 const CAP_MEM32 = 2;
+/** Compile a block on its first entry (KW_JIT_EAGER=1: a startup workload's A/B). */
+const CAP_EAGER = 4;
 const CAP_SHARED = 8;
 /** The kernel's function table is offered to modules as env.table. */
 const CAP_TABLE = 16;
@@ -442,8 +444,11 @@ export class JitHost {
 		this.#wideMul ??= jitWideMul();
 		// Chaining between modules (kwemu.md) unless KW_JIT_CHAIN=0; module format v2 only with KW_JIT_V2=1.
 		const v2 = hostEnv("KW_JIT_V2") === "1", chain = this.#tail && hostEnv("KW_JIT_CHAIN") !== "0";
+		// Eager compiling only for a measurement (KW_JIT_EAGER=1): every block on its first entry.
+		const eager = hostEnv("KW_JIT_EAGER") === "1";
 		return CAP_AVAILABLE | (this.#opts.memory64() ? 0 : CAP_MEM32) | (shared ? CAP_SHARED : 0) | CAP_TABLE | (this.#simd ? CAP_SIMD : 0) |
-			(this.#fma ? CAP_FMA : 0) | (this.#tail ? CAP_TAIL : 0) | (v2 ? CAP_V2 : 0) | (chain ? CAP_CHAIN : 0) | (this.#wideMul ? CAP_WIDE_MUL : 0);
+			(this.#fma ? CAP_FMA : 0) | (this.#tail ? CAP_TAIL : 0) | (v2 ? CAP_V2 : 0) | (chain ? CAP_CHAIN : 0) | (this.#wideMul ? CAP_WIDE_MUL : 0) |
+			(eager ? CAP_EAGER : 0);
 	}
 
 	compile(ptr: bigint | number, len: bigint | number, slot: number, flags = 0): number {
