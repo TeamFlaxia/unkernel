@@ -9,6 +9,8 @@ and rejected designs are in kwemu.md.
 
 ## Measuring
 
+**Variance.** The same binary swings 10-20% on `fib` between separate runs: 1244 to 1483 MIPS in 9-rep medians (2026-12-08, wasm64 JIT). Repeating a benchmark inside one process does not average that away (V8's tiering and the host's load differ per process), so a few percent needs many separate runs, interleaved, not more reps.
+
 - **Guest MIPS**: `node test/kwemu-bench.mjs --ref --reps 5 --median`
   (the A64 guests `test/guest/a64/bench.c` and `test/guest/kbench.c` modes, native
   and wasm64, tier and reference; `--wasm-only`). The guests are built
