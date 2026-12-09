@@ -1158,6 +1158,7 @@ in Chrome, Safari and Firefox.
 ```sh
 gl/wasm/build.sh && gl/wasm/build.sh native
 node gl/wasm/test/check.mjs                  # the module alone, a few s
+node gl/wasm/test/bench.mjs --a DIR --b DIR  # the base-vertex emulation's per-draw cost, two builds A/B
 test/gl/bridge-check.sh --wasm               # the suite on the wasm renderer, about 5 min
 test/gl/bridge-check.sh --wasm --keep state  # one test, keep the logs and frames
 test/gl/bridge-check.sh --wasm --strict-waits es2  # busy waits as vtest answers them
@@ -1290,5 +1291,9 @@ Workloads that need no window system of ours (so nothing waits on wland):
   program that times the GPU with glFinish alone measures too little.
   Nothing else found relies on it.
 - Draw-heavy scenes run at half the relay's rate in the browser; the
-  remaining per-draw cost (state calls through emscripten, the base vertex
-  emulation's attribute queries) is unmeasured in detail (`--glcount`).
+  remaining per-draw cost (state calls through emscripten) is unmeasured in
+  detail (`--glcount`). The base-vertex emulation's attribute queries are
+  gone, replaced by a shadow of the attribute state: measured 2026-12-09 on
+  SwiftShader, 98.5, 368.9 and 716.8 us per draw with 1, 4 and 8 attributes
+  against 0.5, 1.4 and 2.2 us (medians of 7 interleaved runs of 1000 draws,
+  `gl/wasm/test/bench.mjs`).
