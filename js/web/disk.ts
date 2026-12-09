@@ -575,7 +575,12 @@ async function openIdbDataDisk({ name = DATA_DISK_NAME, version = DATA_DISK_VERS
 	}
 	const d = new CowDisk(new ZeroBase(eff), { store, log, onError });
 	if (!st.initialized) {
-		const uid = await store.seed(tpl.indices.map((b, i) => [b, tpl.block(i).slice()]), identity);
+		// One block at a time, not a mapped array of them: IndexedDB copies each
+		// as it writes, so a full-size template (228k blocks, ~900 MiB) does not
+		// sit in memory beside the guest's own allocation.
+		const uid = await store.seed((function* () {
+			for (let i = 0; i < tpl.indices.length; i++) yield [tpl.indices[i]!, tpl.block(i).slice()] as [number, Uint8Array];
+		})(), identity);
 		d.adoptStore({ keys: new Set(tpl.indices), initialized: true, gen: 0, uid }, identity);
 		d.seeded = true;
 		log(`[host] data disk: created from the template (${tpl.indices.length} blocks) in IndexedDB ${store.name}`);
