@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (C) 2026 Pooya Parsa <pooya@pi0.io> -->
+<!--
+  The per-draw microbenchmark of the wasm virglrenderer's base-vertex
+  emulation (kw_gl.js shifted()): two modules, ?a=URL and ?b=URL (the old
+  and the new build of virgl.mjs), each on its own WebGL2 canvas, draw the
+  same small indexed scene with 1, 4 and 8 enabled attributes, interleaved
+  round by round, and the page reports each run and the medians as JSON
+  (<pre id=result>, and back to bench.mjs by POST).
+-->
+<meta charset="utf-8">
+<title>virgl wasm per-draw bench</title>
+<pre id="result">running</pre>
+<script type="module">
+const out = { ok: false, runs: {}, log: [] };
+const params = new URLSearchParams(location.search);
+const log = (s) => out.log.push(String(s));
+
+async function load(url) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 16;
+  document.body.append(canvas);
+  const gl = canvas.getContext('webgl2', { antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
+  if (!gl) throw new Error('no WebGL2');
+  const { default: createVirgl } = await import(url);
+  const Module = await createVirgl({ print: log, printErr: log });
+  const v = Module.virgl;
+  v.init(gl);
+  return { v, gl };
+}
+
+const median = (a) => {
+  const s = [...a].sort((x, y) => x - y);
+  return s[s.length >> 1];
+};
+
+// What the base vertex moves: the same pixels as reading the indices it
+// shifts to (the small triangle), not the unshifted ones (the large one).
+const eq = (x, y) => x.length === y.length && x.every((b, i) => b === y[i]);
+function shiftCheck(m) {
+  const px = (base, indexOffset) => {
+    m.gl.bindFramebuffer(m.gl.FRAMEBUFFER, null);
+    m.gl.viewport(0, 0, m.gl.drawingBufferWidth, m.gl.drawingBufferHeight);
+    m.gl.clear(m.gl.COLOR_BUFFER_BIT);
+    m.v.bench(1, base, 1, false, indexOffset);
+    const p = new Uint8Array(m.gl.drawingBufferWidth * m.gl.drawingBufferHeight * 4);
+    m.gl.readPixels(0, 0, m.gl.drawingBufferWidth, m.gl.drawingBufferHeight, m.gl.RGBA, m.gl.UNSIGNED_BYTE, p);
+    return p;
+  };
+  const large = px(0, 0), small = px(0, 3), moved = px(3, 0);
+  const lit = (p) => { let n = 0; for (let i = 0; i < p.length; i += 4) if (p[i]) n++; return n; };
+
+  return { shiftedIsSmall: eq(moved, small), unshiftedIsLarge: !eq(large, small), lit: [lit(large), lit(small), lit(moved)] };
+}
+
+try {
+  const a = await load(params.get('a'));
+  const b = await load(params.get('b'));
+  const draws = Number(params.get('draws') || 2000);
+  const rounds = Number(params.get('rounds') || 9);
+  const base = Number(params.get('base') || 1);
+  out.draws = draws;
+  out.rounds = rounds;
+  out.base = base;
+  out.unit = 'microseconds per draw';
+  out.shift = { a: shiftCheck(a), b: shiftCheck(b) };
+  if (!out.shift.a.shiftedIsSmall || !out.shift.a.unshiftedIsLarge || !out.shift.b.shiftedIsSmall || !out.shift.b.unshiftedIsLarge)
+    throw new Error(`the base vertex did not move the attributes: ${JSON.stringify(out.shift)}`);
+  for (const k of [1, 4, 8]) {
+    a.v.bench(64, base, k);
+    b.v.bench(64, base, k);
+    out.runs[k] = {};
+    for (const [mode, finish] of [['issue', false], ['issue+finish', true]]) {
+      const ta = [], tb = [];
+      for (let r = 0; r < rounds; r++) {
+        ta.push(a.v.bench(draws, base, k, finish));
+        tb.push(b.v.bench(draws, base, k, finish));
+      }
+      a.gl.finish();
+      b.gl.finish();
+      const ma = median(ta), mb = median(tb);
+      out.runs[k][mode] = {
+        a: ta.map((x) => +(x * 1000 / draws).toFixed(2)),
+        b: tb.map((x) => +(x * 1000 / draws).toFixed(2)),
+        medianA: +(ma * 1000 / draws).toFixed(2),
+        medianB: +(mb * 1000 / draws).toFixed(2),
+        speedup: +(ma / mb).toFixed(2),
+      };
+    }
+  }
+  out.ok = true;
+} catch (e) {
+  out.error = String(e && e.stack || e);
+}
+document.getElementById('result').textContent = JSON.stringify(out, null, 2);
+fetch('/result', { method: 'POST', body: JSON.stringify(out) }).catch(() => {});
+</script>

@@ -85,6 +85,13 @@ Module['virgl'] = (() => {
       const a = new Float64Array(HEAPU8.buffer, _kw_virgl_stats(), STATS.length);
       return Object.fromEntries(STATS.map((k, i) => [k, a[i]]));
     },
+    // The per-draw microbenchmark of the base-vertex emulation (kw_gl.js):
+    // NATTRIBS enabled attributes, DRAWS draws with BASE as the base vertex
+    // (INDEXOFFSET elements into the index buffer), milliseconds to issue
+    // them, or with FINISH to have them done
+    // (gl/wasm/test/bench.html A/Bs it).
+    bench: (draws, base, nattribs, finish = false, indexOffset = 0) =>
+      _kwglBench(draws, base, nattribs, finish ? 1 : 0, indexOffset),
     // virtio-gpu on the same renderer (kw_virgl.h, kw_vgpu_*; the SDK's
     // gl-gpu.ts drives it), after init().
     gpu: {

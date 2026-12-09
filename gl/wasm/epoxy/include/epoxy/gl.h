@@ -48,6 +48,16 @@
 #define glEndTransformFeedback kw_glEndTransformFeedback
 #define glPauseTransformFeedback kw_glPauseTransformFeedback
 
+/* Vertex attribute state: kw_gl.js shadows it, so that a base-vertex draw
+ * re-points and restores attributes without querying each one. */
+#define glBindVertexArray kw_glBindVertexArray
+#define glDeleteVertexArrays kw_glDeleteVertexArrays
+#define glEnableVertexAttribArray kw_glEnableVertexAttribArray
+#define glDisableVertexAttribArray kw_glDisableVertexAttribArray
+#define glVertexAttribDivisorARB kw_glVertexAttribDivisorARB
+#define glVertexAttribPointer kw_glVertexAttribPointer
+#define glVertexAttribIPointer kw_glVertexAttribIPointer
+
 /* WebGL's uniform buffer sizes: kw_gl.js pads buffers and uniform buffer
  * ranges to 16 bytes. */
 #define glBindBufferRange kw_glBindBufferRange
@@ -74,6 +84,15 @@ void kw_glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count
                             const void *indices);
 void kw_glEndTransformFeedback(void);
 void kw_glPauseTransformFeedback(void);
+void kw_glBindVertexArray(GLuint vao);
+void kw_glDeleteVertexArrays(GLsizei n, const GLuint *arrays);
+void kw_glEnableVertexAttribArray(GLuint index);
+void kw_glDisableVertexAttribArray(GLuint index);
+void kw_glVertexAttribDivisorARB(GLuint index, GLuint divisor);
+void kw_glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized,
+                              GLsizei stride, const void *pointer);
+void kw_glVertexAttribIPointer(GLuint index, GLint size, GLenum type, GLsizei stride,
+                               const void *pointer);
 void kw_glBindBufferRange(GLenum target, GLuint index, GLuint buffer, GLintptr offset,
                           GLsizeiptr size);
 const GLubyte *kw_glGetString(GLenum name);

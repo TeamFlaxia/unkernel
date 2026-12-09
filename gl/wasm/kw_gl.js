@@ -59,6 +59,14 @@ addToLibrary({
     twins: {}, // buffer name -> its element twin (a WebGLBuffer: .kwOrig, .kwStale)
     ntwins: 0,
     stale: 0, // twins marked stale
+    // Vertex attribute state as vrend set it, per vertex array object
+    // (name -> array of records, 0 the default VAO): a base vertex draw
+    // re-points attributes from this instead of querying each one
+    // (getVertexAttrib x8 and getVertexAttribOffset per attribute, each a
+    // synchronous round trip to the GPU process).
+    vaos: new Map(),
+    vao: 0,
+    arrayBuffer: null,
     said: {},
     once(what) {
       if (kwgl.said[what]) return;
@@ -115,6 +123,16 @@ addToLibrary({
       twin.kwStale = stale;
       kwgl.stale += stale ? 1 : -1;
     },
+    // The current VAO's attribute records; a record starts as the GL default.
+    vaoState() {
+      let a = kwgl.vaos.get(kwgl.vao);
+      if (!a) kwgl.vaos.set(kwgl.vao, a = []);
+      return a;
+    },
+    attrib(i) {
+      const a = kwgl.vaoState();
+      return a[i] ??= { i, enabled: false, divisor: 0, buf: null, size: 4, type: 0x1406, norm: false, integer: false, stride: 0, offset: 0 };
+    },
     // Load TWIN from its buffer, by reading that back.
     reload(twin) {
       const bytes = kwgl.withCopy(kwgl.COPY_READ, GL.buffers[twin.kwOrig], () => {
@@ -146,24 +164,15 @@ addToLibrary({
     // on (BASEINSTANCE for instanced ones), as a base-vertex draw reads them.
     shifted(basevertex, baseinstance, draw) {
       const gl = GLctx;
-      const n = (kwgl.maxAttribs ??= gl.getParameter(0x8869 /* MAX_VERTEX_ATTRIBS */));
+      const attribs = kwgl.vaoState();
+      const bound = kwgl.arrayBuffer;
       const moved = [];
-      const bound = gl.getParameter(0x8894 /* ARRAY_BUFFER_BINDING */);
-      for (let i = 0; i < n; i++) {
-        if (!gl.getVertexAttrib(i, 0x8622 /* VERTEX_ATTRIB_ARRAY_ENABLED */)) continue;
-        const by = gl.getVertexAttrib(i, 0x88FE /* VERTEX_ATTRIB_ARRAY_DIVISOR */) ? baseinstance : basevertex;
+      for (let i = 0; i < attribs.length; i++) {
+        const a = attribs[i];
+        if (!a || !a.enabled) continue;
+        const by = a.divisor ? baseinstance : basevertex;
         if (!by) continue;
-        const buf = gl.getVertexAttrib(i, 0x889F /* VERTEX_ATTRIB_ARRAY_BUFFER_BINDING */);
-        if (!buf) continue;
-        const a = {
-          i, buf,
-          size: gl.getVertexAttrib(i, 0x8623 /* SIZE */),
-          type: gl.getVertexAttrib(i, 0x8625 /* TYPE */),
-          norm: gl.getVertexAttrib(i, 0x886A /* NORMALIZED */),
-          integer: gl.getVertexAttrib(i, 0x88FD /* INTEGER */),
-          stride: gl.getVertexAttrib(i, 0x8624 /* STRIDE */),
-          offset: gl.getVertexAttribOffset(i, 0x8645 /* POINTER */),
-        };
+        if (!a.buf) continue;
         const offset = a.offset + by * (a.stride || kwgl.elementSize(a.size, a.type));
         if (offset < 0) {
           kwgl.once('a base vertex draw would read before its vertex buffer: drawn without the base');
@@ -214,6 +223,7 @@ addToLibrary({
 
   kw_glBindBuffer__deps: ['$kwgl', 'glBindBuffer'],
   kw_glBindBuffer: (target, buffer) => {
+    if (target === 0x8892 /* ARRAY_BUFFER */) kwgl.arrayBuffer = (buffer && GL.buffers[buffer]) || null;
     if (target !== kwgl.ELEMENT || !buffer) return _glBindBuffer(target, buffer);
     let twin = kwgl.twins[buffer];
     if (!twin) {
@@ -277,6 +287,119 @@ addToLibrary({
       GLctx.deleteBuffer(twin);
     }
     _glDeleteBuffers(n, buffers);
+  },
+
+  // --- vertex attribute state (the shadow in $kwgl) ---
+
+  kw_glBindVertexArray__deps: ['$kwgl', 'glBindVertexArray'],
+  kw_glBindVertexArray: (vao) => {
+    kwgl.vao = vao;
+    _glBindVertexArray(vao);
+  },
+
+  kw_glDeleteVertexArrays__deps: ['$kwgl', 'glDeleteVertexArrays'],
+  kw_glDeleteVertexArrays: (n, arrays) => {
+    for (let i = 0; i < n; i++) {
+      const id = {{{ makeGetValue('arrays', 'i*4', 'i32') }}};
+      kwgl.vaos.delete(id);
+      if (kwgl.vao === id) kwgl.vao = 0; // GL unbinds a deleted VAO
+    }
+    _glDeleteVertexArrays(n, arrays);
+  },
+
+  kw_glEnableVertexAttribArray__deps: ['$kwgl', 'glEnableVertexAttribArray'],
+  kw_glEnableVertexAttribArray: (i) => {
+    kwgl.attrib(i).enabled = true;
+    _glEnableVertexAttribArray(i);
+  },
+
+  kw_glDisableVertexAttribArray__deps: ['$kwgl', 'glDisableVertexAttribArray'],
+  kw_glDisableVertexAttribArray: (i) => {
+    kwgl.attrib(i).enabled = false;
+    _glDisableVertexAttribArray(i);
+  },
+
+  kw_glVertexAttribDivisorARB__deps: ['$kwgl', 'glVertexAttribDivisorARB'],
+  kw_glVertexAttribDivisorARB: (i, divisor) => {
+    kwgl.attrib(i).divisor = divisor;
+    _glVertexAttribDivisorARB(i, divisor);
+  },
+
+  kw_glVertexAttribPointer__deps: ['$kwgl', 'glVertexAttribPointer'],
+  kw_glVertexAttribPointer: (i, size, type, norm, stride, offset) => {
+    const a = kwgl.attrib(i);
+    a.size = size; a.type = type; a.norm = !!norm; a.integer = false;
+    a.stride = stride; a.offset = offset; a.buf = kwgl.arrayBuffer;
+    _glVertexAttribPointer(i, size, type, norm, stride, offset);
+  },
+
+  kw_glVertexAttribIPointer__deps: ['$kwgl', 'glVertexAttribIPointer'],
+  kw_glVertexAttribIPointer: (i, size, type, stride, offset) => {
+    const a = kwgl.attrib(i);
+    a.size = size; a.type = type; a.norm = false; a.integer = true;
+    a.stride = stride; a.offset = offset; a.buf = kwgl.arrayBuffer;
+    _glVertexAttribIPointer(i, size, type, stride, offset);
+  },
+
+  // --- benchmark (gl/wasm/test/bench.html) ---
+
+  // The per-draw microbenchmark of the base-vertex emulation: a VAO with
+  // NATTRIBS attributes, DRAWS indexed draws with BASE as the base vertex
+  // (INDEXOFFSET elements into the index buffer), returning the milliseconds
+  // it took to issue them (or to have them done with FINISH). The page runs
+  // it on an old and a new module, interleaved, for the A/B of shifted()'s
+  // shadow, and reads back what the base moves to check it.
+  kwglBench__deps: ['$kwgl', 'malloc', 'free', 'glGenBuffers', 'glGenVertexArrays',
+    'kw_glBindBuffer', 'kw_glBindVertexArray', 'kw_glVertexAttribPointer',
+    'kw_glEnableVertexAttribArray', 'kw_glDisableVertexAttribArray'],
+  kwglBench__sig: 'diiiii',
+  kwglBench: (draws, base, nattribs, finish, indexOffset) => {
+    const gl = GLctx;
+    const b = (kwgl.bench ??= { enabled: 0 });
+    if (!b.vao) {
+      const sh = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      const p = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nlayout(location = 0) in vec2 p;\nvoid main() { gl_Position = vec4(p, 0.0, 1.0); }'));
+      gl.attachShader(p, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision mediump float;\nout vec4 c;\nvoid main() { c = vec4(1.0, 0.0, 0.0, 1.0); }'));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      gl.useProgram(p);
+      const names = _malloc(4);
+      _glGenVertexArrays(1, names);
+      b.vao = HEAP32[names >> 2];
+      _kw_glBindVertexArray(b.vao);
+      _glGenBuffers(1, names);
+      b.vbo = HEAP32[names >> 2];
+      _kw_glBindBuffer(gl.ARRAY_BUFFER, b.vbo);
+      // a large triangle (vertices 0-2) and a small one (3-5, 6-8, so a base
+      // of 3 draws the small one where indices 3-5 do)
+      const verts = new Float32Array(1024);
+      verts.set([-1, -1, 1, -1, -1, 1, -1, -1, -0.2, -1, -1, -0.2, -1, -1, -0.2, -1, -1, -0.2]);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 8]), gl.STATIC_DRAW);
+      _free(names);
+    }
+    _kw_glBindVertexArray(b.vao);
+    _kw_glBindBuffer(gl.ARRAY_BUFFER, b.vbo);
+    for (let i = 0; i < nattribs; i++) {
+      _kw_glVertexAttribPointer(i, 2, gl.FLOAT, false, 8, i * 8);
+      _kw_glEnableVertexAttribArray(i);
+    }
+    for (let i = nattribs; i < b.enabled; i++) _kw_glDisableVertexAttribArray(i);
+    b.enabled = nattribs;
+    const draw = () => kwgl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, indexOffset * 2, 1, base, 0);
+    for (let i = 0; i < 8; i++) draw();
+    const t = performance.now();
+    for (let i = 0; i < draws; i++) draw();
+    if (finish) gl.finish();
+    return performance.now() - t;
   },
 
   // --- uniform sizes ---
