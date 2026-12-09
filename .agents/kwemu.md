@@ -997,6 +997,8 @@ retry without a new reason.
 | Guest BL/RET as wasm `call`/`return` (2026-12-03, synthetic only) | saves about 41 cycles on a matched return, costs about 200 on an unmatched one at depth 8 (2200 at depth 64) |
 | No halving of the surviving way's progress in `jc.victim` (2026-11-20, same) | 4-23% slower: `claude --help` +4.2% / +8.2% (first / later runs), npm +5.9% / +23.2%, bun cpu.js +6.1% / +8.4%; compiles per later claude run 453 to 855 |
 
+| Self-loop module dissolving into the region it returns to (2026-12-09) | implemented (its home marked `page_self`, `noteDissolve` re-homes the loop's block into the target region at the grow threshold), and `zig build test` passes, but the interleaved 9-round A/B (9 reps each, one core) is sha -8.2% (9 of 9 rounds negative, ranges separated), sieve+fib +1.6%, mem +1.1% (unchanged code: the noise floor), the rest within noise. Entries into compiled code fall as the transfers become member hops, but a self-loop's own small loop is cheaper per pass and per entry than a member of a ~10 KiB region. Not merged |
+
 ## Next steps
 
 Shared-core levers (A64's ranked list: a64/performance.md, Next levers).
