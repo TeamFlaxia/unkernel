@@ -218,6 +218,10 @@ addToLibrary({
       }
       if (kwgl.renderer) return kwgl.renderer;
     }
+    // ANGLE on Vulkan answers null for GL_SHADING_LANGUAGE_VERSION, and
+    // emscripten's glGetString throws on a null there (.match): give the
+    // guest the ES 3.0 string it parses instead.
+    if (name === 0x8B8C && GLctx.getParameter(0x8B8C) == null) return stringToNewUTF8('WebGL GLSL ES 3.00');
     return _glGetString(name);
   },
 
