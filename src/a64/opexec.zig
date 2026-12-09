@@ -703,34 +703,38 @@ pub fn runOps(o0: [*]const Op, x: [*]u64, cpu: *Cpu, end_pc: u64, pc0: u64, n: u
     var left = left0;
     var o = o0;
     var w = word(o);
-    // One central dispatch (a plain loop around the switch); see kwemu.md.
-    // What follows an op that does not continue is outside the switch, so
-    // `inline else` does not copy it into every kind that can leave
-    // (a64/performance.md, Rejected designs: the smaller function runs cold
-    // code 4-8% faster).
-    while (true) {
-        const r: Next = switch (@as(H, @enumFromInt(@as(u8, @truncate(w))))) {
-            inline else => |h| blk: {
-                if (kwemu.stats_on) {
-                    cpu.priv.stats.op_hist[@intFromEnum(h)] += 1;
-                    const g = &cpu.priv.stats.jit.hb_gen;
-                    if (h != .goto) g[@intCast(g[tier.Ax.cur])] += 1;
+    // One central dispatch, in two copies: each copy's indirect jump has its
+    // own branch-prediction history, so the same sequence of op kinds does
+    // not thrash one entry (the mispredict at the dispatch is most of the
+    // tier's cost). What follows an op that does not continue stays outside
+    // the switch, so `inline else` does not copy it into every kind that can
+    // leave (a64/performance.md, Rejected designs: the smaller function runs
+    // cold code 4-8% faster).
+    outer: while (true) {
+        inline for (0..2) |_| {
+            const r: Next = switch (@as(H, @enumFromInt(@as(u8, @truncate(w))))) {
+                inline else => |h| blk: {
+                    if (kwemu.stats_on) {
+                        cpu.priv.stats.op_hist[@intFromEnum(h)] += 1;
+                        const g = &cpu.priv.stats.jit.hb_gen;
+                        if (h != .goto) g[@intCast(g[tier.Ax.cur])] += 1;
+                    }
+                    break :blk doOp(h, w, o, x, cpu, end_pc);
+                },
+            };
+            if (r != .cont) {
+                if (r == .done and x[ops.zr] == pc0 and left >= n and tier.quiet(cpu)) {
+                    left -= n;
+                    x[ops.zr] = 0;
+                    o = o0;
+                    w = word(o);
+                    continue :outer;
                 }
-                break :blk doOp(h, w, o, x, cpu, end_pc);
-            },
-        };
-        if (r != .cont) {
-            if (r == .done and x[ops.zr] == pc0 and left >= n and tier.quiet(cpu)) {
-                left -= n;
-                x[ops.zr] = 0;
-                o = o0;
-                w = word(o);
-                continue;
+                return .{ .next = r, .op = o, .left = left };
             }
-            return .{ .next = r, .op = o, .left = left };
+            o += 1;
+            w = word(o);
         }
-        o += 1;
-        w = word(o);
     }
 }
 
