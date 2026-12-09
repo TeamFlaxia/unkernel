@@ -999,6 +999,8 @@ retry without a new reason.
 
 | Self-loop module dissolving into the region it returns to (2026-12-09) | implemented (its home marked `page_self`, `noteDissolve` re-homes the loop's block into the target region at the grow threshold), and `zig build test` passes, but the interleaved 9-round A/B (9 reps each, one core) is sha -8.2% (9 of 9 rounds negative, ranges separated), sieve+fib +1.6%, mem +1.1% (unchanged code: the noise floor), the rest within noise. Entries into compiled code fall as the transfers become member hops, but a self-loop's own small loop is cheaper per pass and per entry than a member of a ~10 KiB region. Not merged |
 
+| Shared NZCV sync stubs at exits (2026-12-09) | the mechanism works (a stub per lazy state, 8 fixed blocks; `zig build test` passes) and module bytes fall a lot (sieve+fib -26%, sha -11%, fp -7%), but sha regresses 2-4% consistently: 23 of 28 sha rounds negative over four A/B runs, both orders, three variants (all exits, hand-backs only, 2 stubs), everything else within the host's noise and nothing improving. Fewer module bytes do not buy cycles here |
+
 ## Next steps
 
 Shared-core levers (A64's ranked list: a64/performance.md, Next levers).
