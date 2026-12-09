@@ -487,8 +487,15 @@ one a frame is the expected state. Parked time with `waitsAhead` low means
 waits the rules hold (a client that waits twice without a readback) or
 `?glwait=strict`. A high reading-back time is the GPU's frame plus the
 copy of the frame out (`glReadPixels` of 800x600 RGBA is 1.9 MB,
-synchronous); its lever would be a pixel pack buffer read after a fence,
-or not reading back at all (frames to the page's display). A high issuing
+synchronous). It is not a pixel pack buffer read after a fence: measured
+2026-12-09 on a GTX 1080 with ANGLE on Vulkan, a 640x480 readback is
+0.83 ms with plain `glReadPixels` against 1.02 with a PBO + fence +
+`getBufferSubData` (WebGL2 cannot map the buffer, so it is a second copy),
+and the GPU is already idle when the guest asks (the ioctl blocks until the
+reply is done), so there is nothing to overlap; the cost is ANGLE's
+staging read (about 1.4 GB/s), and the rest is host copies (a `take()` of a
+1.2 MB reply is 0.57 ms). Not reading back at all where frames go to the
+page's display stays the only lever. A high issuing
 time is per-draw cost in emscripten and WebGL (desktop, ideas). A renderer
 busy for a small share of the frame interval means the frame time is
 outside it: the guest's Mesa under kwemu, kwvsock carrying the frame, Xvfb.
