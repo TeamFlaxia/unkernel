@@ -2108,9 +2108,12 @@ pub fn Jit(comptime I: type) type {
             const nfn: u32 = 1 + I.helperCount(&e, use);
 
             e.ops(&.{ 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 });
-            // type 0: (i64 i64 i64 i64) -> i64 (f); type 1: (i64 i64 i64) -> i64 (the helpers)
-            e.ops(&.{ 0x01, 0x10, 0x02, 0x60, 0x04, W.i64_t, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t });
-            e.ops(&.{ 0x60, 0x03, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t });
+            // type 0: (i64 i64 i64 i64) -> i64 (f); type 1: (i64 i64 i64) -> i64 (the helpers), only when there are some
+            if (nfn > 1)
+                e.ops(&.{ 0x01, 0x10, 0x02, 0x60, 0x04, W.i64_t, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t })
+            else
+                e.ops(&.{ 0x01, 0x09, 0x01, 0x60, 0x04, W.i64_t, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t });
+            if (nfn > 1) e.ops(&.{ 0x60, 0x03, W.i64_t, W.i64_t, W.i64_t, 0x01, W.i64_t });
             // import env.memory: memory64 (flags 4) or memory32, min 0; a shared
             // memory (flags | 3) needs a maximum, which an import matches when the
             // memory's is not larger: 65536 pages (4 GiB) for memory32, 262144

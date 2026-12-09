@@ -9,6 +9,8 @@ and rejected designs are in kwemu.md.
 
 ## Measuring
 
+**Variance.** The same binary swings 10-20% on `fib` between separate runs: 1244 to 1483 MIPS in 9-rep medians (2026-12-08, wasm64 JIT). Repeating a benchmark inside one process does not average that away (V8's tiering and the host's load differ per process), so a few percent needs many separate runs, interleaved, not more reps.
+
 - **Guest MIPS**: `node test/kwemu-bench.mjs --ref --reps 5 --median`
   (the A64 guests `test/guest/a64/bench.c` and `test/guest/kbench.c` modes, native
   and wasm64, tier and reference; `--wasm-only`). The guests are built
@@ -534,3 +536,5 @@ bundle, boots interleaved.
 | Interpreter-loop work for cold code: fewer dispatch mispredicts, denser ops (2026-11-20, perf) | hot and cold code mispredict alike (Where the time goes, Per-unit costs); if every mispredict vanished, at most about 23% of `runOps`; L1/L2 misses on ops bound denser ops below 5% of `runOps` |
 | NZCV of hand-back paths through module helper functions | materialisation fell from 31% to 20% of module bytes, but regions took more members up to the buffer: module bytes unchanged, compile time +9%, time within noise |
 | Warm page members from 1/8 of the threshold instead of 1/4; closing a region after it was grown twice (2026-11-21, `test/app-bench.mjs`) | 1/8: 65.5% compiled and 5530 modules (1/4: 64.5%, 5370), but later `claude --help` runs +10.1% and +5.0% in two sessions on a busy host (load 5-9), against -1.8% at 1/4. Closing after two grows: 6407 modules against 6620, the rest unchanged (Where the time goes, Regions compiled again) |
+| Dropping the pc constant and store at hand-backs (2026-12-08) | modules 2.7% smaller (fib 6760 to 6578 bytes) and every wasm64 JIT unit variant passes, but fib was consistently slower: 1259, 1264, 1331, 1378 against 1417, 1430, 1438 (9 reps each, builds interleaved); sieve+fib within noise. V8 generates worse code for the smaller module, so it was dropped |
+| Eager compiling for a short-lived app (2026-12-08, Firefox ESR headless start on the Debian image, 4 CPUs, `KW_JIT_EAGER=1`) | one start did not finish in 20 minutes, against 13 s at the default threshold: compile cost dominates, the threshold policy is right |

@@ -5,11 +5,12 @@
 // decoded-op tier); --ref adds the same harness with the reference
 // interpreter (kw_debug_run_ref) as a column, the "before" of the tier.
 // usage: node test/kwemu-bench.mjs [zig-out prefix] [--reps N] [--median] [--only name,name]
-//        [--wasm-only|--native-only] [--ref]
+//        [--wasm-only|--native-only] [--ref] [--jit]
 // (sieve+fib = test/guest/a64/bench.c; mem/fib/fp/sha/interp = test/guest/kbench.c)
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
+import { createJitHost } from "./kwemu-jit-host.mjs";
 
 const argv = process.argv.slice(2);
 const prefix = resolve(argv.find((a, i) => !a.startsWith("--") && !(argv[i - 1] ?? "").match(/^--(reps|only)$/)) ?? "zig-out");
@@ -22,13 +23,16 @@ const reps = Number(opt("--reps", "3"));
 const median = argv.includes("--median");
 const only = opt("--only", "")?.split(",").filter(Boolean);
 const withRef = argv.includes("--ref");
+// --jit: wasm64 runs the JIT (the JS host of kwemu-jit-host.mjs) instead of the decoded tier only
+const withJit = argv.includes("--jit");
 const guestDir = join(prefix, "guest", "a64");
 const dec = new TextDecoder();
-const wasmModule = await WebAssembly.compile(await readFile(join(prefix, "bin", "kwemu-harness.wasm")));
+const wasmModule = await WebAssembly.compile(await readFile(join(prefix, "bin", withJit ? "kwemu-harness-jit.wasm" : "kwemu-harness.wasm")));
 
 async function runWasm(elf, args, ref) {
   let out = "", err = "", mem;
   const stub = () => 0; // a library built with -Dkwemu-jit imports the JIT host; A64 never calls it
+  const jit = withJit ? createJitHost() : null;
   const imports = {
     env: {
       host_write: (fd, ptr, len) => {
@@ -37,10 +41,11 @@ async function runWasm(elf, args, ref) {
       },
       host_now_ns: () => Number(process.hrtime.bigint()),
     },
-    unkernel: { kw_host_jit_caps: stub, kw_host_jit_compile: () => -1, kw_host_jit_free: () => {} },
+    unkernel: jit?.imports ?? { kw_host_jit_caps: stub, kw_host_jit_compile: () => -1, kw_host_jit_free: () => {} },
   };
   const inst = await WebAssembly.instantiate(wasmModule, imports);
   const ex = inst.exports;
+  jit?.attach(ex);
   mem = ex.memory;
   const image = await readFile(elf);
   const argBytes = new TextEncoder().encode(args.join("\0") + "\0");
@@ -49,6 +54,7 @@ async function runWasm(elf, args, ref) {
   new Uint8Array(mem.buffer, ptr, total).set(image);
   new Uint8Array(mem.buffer, ptr + image.length, argBytes.length).set(argBytes);
   const status = ex.kwh_run(BigInt(image.length), BigInt(argBytes.length), ref ? 5 : 1);
+  if (jit?.stats.compiles) err += `\njit: ${jit.stats.compiles} compiled, ${(jit.stats.bytes / 1024).toFixed(0)} KiB, ${(Number(jit.stats.compileNs) / 1e6).toFixed(0)} ms`;
   return { status, out, err };
 }
 
