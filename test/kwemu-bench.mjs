@@ -5,7 +5,7 @@
 // decoded-op tier); --ref adds the same harness with the reference
 // interpreter (kw_debug_run_ref) as a column, the "before" of the tier.
 // usage: node test/kwemu-bench.mjs [zig-out prefix] [--reps N] [--median] [--only name,name]
-//        [--wasm-only|--native-only] [--ref] [--jit]
+//        [--wasm-only|--native-only] [--ref] [--jit] [--stats]
 // (sieve+fib = test/guest/a64/bench.c; mem/fib/fp/sha/interp = test/guest/kbench.c)
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -25,6 +25,8 @@ const only = opt("--only", "")?.split(",").filter(Boolean);
 const withRef = argv.includes("--ref");
 // --jit: wasm64 runs the JIT (the JS host of kwemu-jit-host.mjs) instead of the decoded tier only
 const withJit = argv.includes("--jit");
+// --stats: print the harness's counters (from a -Dkwemu-stats build) per run
+const showStats = argv.includes("--stats");
 const guestDir = join(prefix, "guest", "a64");
 const dec = new TextDecoder();
 const wasmModule = await WebAssembly.compile(await readFile(join(prefix, "bin", withJit ? "kwemu-harness-jit.wasm" : "kwemu-harness.wasm")));
@@ -54,6 +56,7 @@ async function runWasm(elf, args, ref) {
   new Uint8Array(mem.buffer, ptr, total).set(image);
   new Uint8Array(mem.buffer, ptr + image.length, argBytes.length).set(argBytes);
   const status = ex.kwh_run(BigInt(image.length), BigInt(argBytes.length), ref ? 5 : 1);
+  if (showStats) console.error(err);
   if (jit?.stats.compiles) err += `\njit: ${jit.stats.compiles} compiled, ${(jit.stats.bytes / 1024).toFixed(0)} KiB, ${(Number(jit.stats.compileNs) / 1e6).toFixed(0)} ms`;
   return { status, out, err };
 }
