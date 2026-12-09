@@ -281,11 +281,16 @@ console.log(`== ${url}\n   output in ${out}`);
 const t0 = Date.now();
 // The WebGL2 here: ANGLE on SwiftShader; --gl-flags replaces these (e.g. "--use-angle=vulkan" or "" on a host with a GPU).
 const glFlags = opt("--gl-flags", "--use-angle=swiftshader --enable-unsafe-swiftshader").split(" ").filter(Boolean);
+// A session bus address inherited from the desktop can make headless Chrome
+// hang on its first http(s) navigation (the page never commits, with no
+// console output); the test browser has no use for it.
+const env = { ...process.env };
+delete env.DBUS_SESSION_BUS_ADDRESS;
 const chrome = spawn(browser, [
 	"--no-sandbox", "--headless", ...glFlags,
 	"--no-first-run", "--disable-gpu-sandbox", `--user-data-dir=${join(out, "chromium-profile")}`,
 	url,
-], { stdio: ["ignore", "ignore", "pipe"] });
+], { stdio: ["ignore", "ignore", "pipe"], env });
 let chromeErr = "";
 chrome.stderr.on("data", (d) => (chromeErr += d));
 chrome.on("error", (e) => {

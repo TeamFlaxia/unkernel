@@ -88,11 +88,16 @@ const capsets = VIRGL_CAPSETS.map((c) => `${c.id}:${c.version}:${c.size}`).join(
 const url = `http://127.0.0.1:${server.address().port}/test/index.html?report=1&capsets=${capsets}${args.includes('--glcheck') ? '&glcheck=1' : ''}`;
 
 // The flags of a WebGL2 that works headless here (ANGLE on SwiftShader).
+// A session bus address inherited from the desktop can make headless Chrome
+// hang on its first http(s) navigation (the page never commits, with no
+// console output); the test browser has no use for it.
+const env = { ...process.env };
+delete env.DBUS_SESSION_BUS_ADDRESS;
 const chrome = spawn(browser, [
   '--no-sandbox', '--headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--no-first-run', '--disable-gpu-sandbox', `--user-data-dir=${join(outDir, 'chromium-profile')}`,
   url,
-], { stdio: ['ignore', 'ignore', 'pipe'] });
+], { stdio: ['ignore', 'ignore', 'pipe'], env });
 let chromeErr = '';
 chrome.stderr.on('data', (d) => { chromeErr += d; });
 const exited = new Promise((r) => chrome.on('exit', (code) => r(code)));
