@@ -67,6 +67,46 @@ addToLibrary({
     vaos: new Map(),
     vao: 0,
     arrayBuffer: null,
+    // Framebuffer completeness, remembered by what the attachments are: a
+    // check is a synchronous round trip to the GPU process (about 85 us on
+    // a GPU here) and vrend checks the same attachments again for every
+    // draw. The attachment records below are what a signature is made of;
+    // a texture re-specified in place under an unchanged attachment would
+    // not change it (what reads the status is an error log, and the
+    // format probes at init, which attach a new object each).
+    fbs: new Map(), // WebGLFramebuffer (null for 0) -> its attachment records
+    fb: null, // the bound draw framebuffer
+    fbStatus: new Map(), // a signature of the attachments -> its completeness
+    fbIds: new WeakMap(), // an attached object -> an id for the signature
+    fbNextId: 0,
+    fbId(o) {
+      if (!o) return 0;
+      if (!kwgl.fbIds.has(o)) kwgl.fbIds.set(o, kwgl.fbNextId++);
+      return kwgl.fbIds.get(o);
+    },
+    fbOf() {
+      let a = kwgl.fbs.get(kwgl.fb);
+      if (!a) kwgl.fbs.set(kwgl.fb, a = new Map());
+      return a;
+    },
+    // Attachment KEY of the bound draw framebuffer is VALUE (an array,
+    // compared field by field).
+    fbAttach(key, value) {
+      const a = kwgl.fbOf(), old = a.get(key);
+      if (old && old.length === value.length && old.every((v, i) => v === value[i])) return;
+      a.set(key, value);
+    },
+    // What identifies the bound framebuffer's current attachments: its
+    // completeness is the same for the same signature (the same surfaces
+    // attached again, which is what a frame repeats).
+    fbSig() {
+      let sig = kwgl.fbId(kwgl.fb);
+      for (const [k, v] of kwgl.fbOf()) {
+        sig += '|' + k;
+        for (const x of v) sig += ',' + (typeof x === 'object' && x ? 'o' + kwgl.fbId(x) : x);
+      }
+      return sig;
+    },
     said: {},
     once(what) {
       if (kwgl.said[what]) return;
@@ -400,6 +440,66 @@ addToLibrary({
     for (let i = 0; i < draws; i++) draw();
     if (finish) gl.finish();
     return performance.now() - t;
+  },
+
+  // --- framebuffer completeness (the shadow in $kwgl) ---
+  // Library-level overrides rather than kw_ names: these calls come through
+  // more than vrend's epoxy-using code, and the check is a synchronous round
+  // trip to the GPU process (about 85 us on a GPU here), made again for every
+  // draw of the same attachments.
+
+  glBindFramebuffer: (target, framebuffer) => {
+    const fb = framebuffer ? GL.framebuffers[framebuffer] ?? null : null;
+    if (target !== 0x8CA8 /* READ_FRAMEBUFFER */) kwgl.fb = fb;
+    GLctx.bindFramebuffer(target, fb);
+  },
+
+  glDeleteFramebuffers: (n, framebuffers) => {
+    for (let i = 0; i < n; i++) {
+      const id = {{{ makeGetValue('framebuffers', 'i*4', 'i32') }}};
+      const o = GL.framebuffers[id];
+      GLctx.deleteFramebuffer(o);
+      GL.framebuffers[id] = null;
+      kwgl.fbs.delete(o);
+      if (kwgl.fb === o) kwgl.fb = null;
+    }
+  },
+
+  glFramebufferTexture2D: (target, attachment, textarget, texture, level) => {
+    const t = texture ? GL.textures[texture] ?? null : null;
+    if (target !== 0x8CA8) kwgl.fbAttach('t' + attachment, [textarget, t, level]);
+    GLctx.framebufferTexture2D(target, attachment, textarget, t, level);
+  },
+
+  glFramebufferTextureLayer: (target, attachment, texture, level, layer) => {
+    const t = texture ? GL.textures[texture] ?? null : null;
+    if (target !== 0x8CA8) kwgl.fbAttach('t' + attachment, [t, level, layer]);
+    GLctx.framebufferTextureLayer(target, attachment, t, level, layer);
+  },
+
+  glFramebufferRenderbuffer: (target, attachment, renderbuffertarget, renderbuffer) => {
+    const r = renderbuffer ? GL.renderbuffers[renderbuffer] ?? null : null;
+    if (target !== 0x8CA8) kwgl.fbAttach('r' + attachment, [renderbuffertarget, r]);
+    GLctx.framebufferRenderbuffer(target, attachment, renderbuffertarget, r);
+  },
+
+  glDrawBuffers: (n, bufs) => {
+    const a = [];
+    for (let i = 0; i < n; i++) a.push({{{ makeGetValue('bufs', 'i*4', 'i32') }}});
+    kwgl.fbAttach('draw', a);
+    GLctx.drawBuffers(bufs ? HEAP32.subarray(bufs >> 2, (bufs >> 2) + n) : []);
+  },
+
+  glCheckFramebufferStatus: (target) => {
+    if (target !== 0x8D40 /* FRAMEBUFFER */ && target !== 0x8CA9 /* DRAW_FRAMEBUFFER */)
+      return GLctx.checkFramebufferStatus(target);
+    const sig = kwgl.fbSig();
+    let st = kwgl.fbStatus.get(sig);
+    if (st === undefined) {
+      if (kwgl.fbStatus.size >= 512) kwgl.fbStatus.clear();
+      kwgl.fbStatus.set(sig, st = GLctx.checkFramebufferStatus(target));
+    }
+    return st;
   },
 
   // --- uniform sizes ---
