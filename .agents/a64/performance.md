@@ -140,6 +140,18 @@ the same guests, medians of 5): sieve+fib 1204 MIPS (memory32 1303), mem
 1277 with NZCV packed after every producer. Modules average 1-1.4 KiB
 and take 0.1-0.3 ms each to compile and install.
 
+**Fused access windows** (2026-12-10, i7-10700K, Node 26.14.0, UP build,
+`node test/jit-ab.mjs A B --rounds 21 --reps 3`, MIPS medians over 21
+interleaved rounds of 3 reps): fib 1289.2 to 1409.2 (+9.3%), sha 2536.4 to
+2576.2 (+1.6%), sieve+fib 1333.4 to 1342.0 (+0.6%), mem 1573.0 to 1574.7
+(+0.1%), interp 1802.5 to 1808.0 (+0.3%), fp 584.0 to 582.2 (-0.3%). The
+same build against itself, 15 rounds: +0.9, +0.9, +0.8, +1.0, +0.3 and
+-0.5% (the noise floor), so fib is the resolved gain and sha is marginal.
+A census of consecutive memory ops on one base register and TLB (an ALU
+window between them allowed) explains it: fib 2.7M, sha 4.7M, fp 0.4M,
+the others about none; fib's are the prologue/epilogue LDP/STP pairs on
+SP, sha's LDR W pairs.
+
 **7-Zip LZMA** (2026-11-23, i7-10700K, UP bundle, the official static
 arm64 7-Zip 26.04 `7zzs b -mmt1 -md22` on Alpine, `--mem 1024`, 3 boots
 per bundle interleaved, medians): total rating 780 MIPS (774-793;
