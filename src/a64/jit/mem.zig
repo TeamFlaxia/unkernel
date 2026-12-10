@@ -41,7 +41,13 @@ pub const kinds = [_]ops.H{
 };
 
 /// This family's part of the module's emission state (`e.x.mem`).
-pub const Ext = struct {};
+pub const Ext = struct {
+    /// at.k of the partner access whose shared address check this op
+    /// already emitted (its host address is in l_host); 0xffff: none.
+    pend: u16 = 0xffff,
+    /// The partner's memarg offset from l_host.
+    pend_off: u64 = 0,
+};
 
 /// The host address of a pair or Q access (i64), kept for its other parts.
 const l_host: u32 = cm.l_mem;
@@ -207,9 +213,197 @@ fn storeOp(size: u64) u8 {
     };
 }
 
+// ---- fused access windows -----------------------------------------------------
+//
+// Two accesses on one base register and one TLB entry can share an address
+// check (the TLB is per page, and the check is most of a memory op's wasm).
+// The window is [lo, hi) covering both accesses' bytes, lo/hi computed from
+// the two ops' offsets (o's writeback moves the base before the second).
+// Whether they are on one page is only known at run time, so a guard checks
+// (l_va & 0xfff) + span <= 4096 and hands the first op back otherwise:
+// nothing has run yet, so the interpreter redoes both exactly. Between the
+// two accesses only ops that cannot leave and do not write the base are
+// allowed, so the second address is the first base plus a constant. A miss
+// in the shared check hands o back the same way. The second access needs no
+// check of its own: same page, same TLB entry, same permission and code
+// flag; the span covers its size, so it cannot straddle either.
+
+/// What an access is, for sharing its address check with a partner.
+const Acc = struct {
+    /// Address offset before the access (the immediate of an offset form,
+    /// or of a pre-index one).
+    off: i64,
+    /// Writeback after the access (0: none).
+    wb: i64,
+    /// Bytes accessed.
+    size: u64,
+    /// Uses the write TLB.
+    store: bool,
+};
+
+/// The access o is, for the fusion (the immediate forms), or null.
+fn acc(o: Op) ?Acc {
+    const size = width(o.h);
+    const imm: i64 = @bitCast(o.imm);
+    return switch (o.h) {
+        .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i => .{ .off = imm, .wb = 0, .size = size, .store = false },
+        .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w => .{ .off = if (o.f != 0) imm else 0, .wb = imm, .size = size, .store = false },
+        .str8_i, .str16_i, .str32_i, .str64_i => .{ .off = imm, .wb = 0, .size = size, .store = true },
+        .str8_w, .str16_w, .str32_w, .str64_w => .{ .off = if (o.f != 0) imm else 0, .wb = imm, .size = size, .store = true },
+        .ldp32, .ldp64 => .{ .off = imm, .wb = 0, .size = 2 * size, .store = false },
+        .ldp32_w, .ldp64_w => .{ .off = if (o.e != 0) imm else 0, .wb = imm, .size = 2 * size, .store = false },
+        .stp32, .stp64 => .{ .off = imm, .wb = 0, .size = 2 * size, .store = true },
+        .stp32_w, .stp64_w => .{ .off = if (o.e != 0) imm else 0, .wb = imm, .size = 2 * size, .store = true },
+        .ldr_v => .{
+            .off = switch (o.e) {
+                0 => imm,
+                1 => if (o.f != 0) imm else 0,
+                else => return null,
+            },
+            .wb = if (o.e == 1) imm else 0,
+            .size = @as(u64, 1) << @intCast(o.d),
+            .store = false,
+        },
+        else => null,
+    };
+}
+
+/// Whether an access kind's writeback really runs (it is dropped where the
+/// base is also a destination; the fusion's partner offset counts on it).
+fn wbHappens(o: Op) bool {
+    return switch (o.h) {
+        .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w => o.a != o.b,
+        .ldp32_w, .ldp64_w, .stp32_w, .stp64_w, .ldp_q_w, .stp_q_w => o.b != o.a and o.b != o.c,
+        else => true,
+    };
+}
+
+/// The access of o at memarg offset `off`, the host address being on the
+/// stack (and in l_host for a pair's further elements).
+fn access(e: *Emit, o: Op, off: u64) void {
+    const size = width(o.h);
+    switch (o.h) {
+        .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w => {
+            const signed = o.d != 0;
+            e.mem(loadOp(size, signed), 0, off);
+            if (signed and o.g & 1 != 0) {
+                e.k64(0xffff_ffff);
+                e.op(W.i64_and);
+            }
+            cm.set(e, o.a);
+        },
+        .str8_i, .str16_i, .str32_i, .str64_i, .str8_w, .str16_w, .str32_w, .str64_w => {
+            cm.get(e, o.a);
+            e.mem(storeOp(size), 0, off);
+        },
+        .ldp32, .ldp64, .ldp32_w, .ldp64_w => {
+            const signed = o.d != 0; // LDPSW
+            e.mem(loadOp(size, signed), 0, off);
+            cm.set(e, o.a);
+            host(e);
+            e.mem(loadOp(size, signed), 0, off + size);
+            cm.set(e, o.c); // after Rt: Rt2 wins when they are equal
+        },
+        .stp32, .stp64, .stp32_w, .stp64_w => {
+            cm.get(e, o.a);
+            e.mem(storeOp(size), 0, off);
+            host(e);
+            cm.get(e, o.c);
+            e.mem(storeOp(size), 0, off + size);
+        },
+        .ldr_v => {
+            const n: u64 = @as(u64, 1) << @intCast(o.d);
+            e.mem(loadOp(n, false), 0, off);
+            cm.setScalar(e, o.a);
+        },
+        else => unreachable,
+    }
+}
+
+/// The writeback of a shareable access, after its access (if one runs).
+fn wbDone(e: *Emit, o: Op) void {
+    switch (o.h) {
+        .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w => if (o.a != o.b) writeback(e, o),
+        .str8_w, .str16_w, .str32_w, .str64_w, .ldr_q_w, .str_q_w => writeback(e, o),
+        .ldp32_w, .ldp64_w, .stp32_w, .stp64_w, .ldp_q_w, .stp_q_w => if (o.b != o.a and o.b != o.c) writeback(e, o),
+        .ldr_v => if (o.e == 1) writeback(e, o),
+        else => {},
+    }
+}
+
+/// Fuse o (an access `a`) with a later access on the same base register and
+/// TLB: emits one check for both and o's access, and remembers the partner.
+fn tryFuse(e: *Emit, o: Op, at: At, a: Acc) bool {
+    const member = e.x.member;
+    const base = o.b;
+    var k = at.k + 1;
+    var b: Acc = undefined;
+    var found: ?usize = null;
+    while (k < member.len) : (k += 1) {
+        const p = member[k];
+        if (acc(p)) |pb| {
+            if (p.b != base or pb.store != a.store) return false;
+            b = pb;
+            found = k;
+            break;
+        }
+        if (@intFromEnum(p.h) >= @intFromEnum(H.ldr8_i) and @intFromEnum(p.h) <= @intFromEnum(H.stp_q_w)) return false;
+        // The intervening op must not leave (only the ALU and bits kinds,
+        // 0..adc, cannot) and must not write the base.
+        if (@intFromEnum(p.h) > @intFromEnum(H.adc)) return false;
+        if (jit.usage(p).write & cm.xbit(base) != 0) return false;
+    }
+    const k2 = found orelse return false;
+    // o's writeback must run (the partner's offset counts on it), and not to XZR.
+    if (a.wb != 0 and (base >= ops.zr or !wbHappens(o))) return false;
+    // o must not write the partner's base except by that writeback.
+    if (jit.usage(o).write & cm.xbit(base) != 0 and (a.wb == 0 or member[k2].b != base)) return false;
+    const off1 = a.off;
+    const off2 = a.wb + b.off;
+    const lo = @min(off1, off2);
+    const hi = @max(off1 + @as(i64, @intCast(a.size)), off2 + @as(i64, @intCast(b.size)));
+    const span: u64 = @intCast(hi - lo);
+    if (span > 4096) return false;
+    vaImm(e, base, @bitCast(lo));
+    e.get(cm.l_va);
+    e.k64(0xfff);
+    e.op(W.i64_and);
+    if (span != 4096) {
+        e.k64(4096 - span);
+        e.op(W.i64_gt_u);
+    } else {
+        e.op(W.i64_eqz);
+        e.op(W.i32_eqz);
+    }
+    e.open(W.@"if", W.void_t);
+    e.handBack(at.k, at.pc);
+    e.close();
+    e.tlbCheck(at.k, at.pc, if (a.store) jc.tlb_w_off else jc.tlb_r_off, span);
+    keepHost(e);
+    access(e, o, @bitCast(off1 - lo));
+    wbDone(e, o);
+    e.x.mem.pend = @intCast(k2);
+    e.x.mem.pend_off = @bitCast(off2 - lo);
+    return true;
+}
+
+/// The fusion's entry: the partner of an emitted window, or a new window.
+fn fusion(e: *Emit, o: Op, at: At) bool {
+    if (e.x.mem.pend == at.k) {
+        e.x.mem.pend = 0xffff;
+        host(e);
+        access(e, o, e.x.mem.pend_off);
+        wbDone(e, o);
+        return true;
+    }
+    const a = acc(o) orelse return false;
+    return tryFuse(e, o, at, a);
+}
+
 // ---- emission -----------------------------------------------------------------
 
 pub fn emit(e: *Emit, o: Op, at: At) void {
+    if (fusion(e, o, at)) return;
     const r_off = jc.tlb_r_off;
     const w_off = jc.tlb_w_off;
     const size = width(o.h);
@@ -376,7 +570,8 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
 }
 
 pub fn beginMember(e: *Emit, o: []const Op) void {
-    _ = .{ e, o };
+    _ = o;
+    e.x.mem = .{};
 }
 
 pub fn sync(e: *Emit) void {
@@ -801,4 +996,89 @@ test "a64 jit mem: stp64_w into decoded code" {
 }
 test "a64 jit mem: stp_q into decoded code" {
     try kt.kind(.stp_q, gen(.stp_q), smc_opt);
+}
+// ---- the fused access windows (two accesses on one base) ---------------------
+//
+// Two accesses of one kind (or a pair of two kinds) on one base register, so
+// that the fusion shares their check; now and then an ALU op between them that
+// reads the base (the fusion keeps the window) or writes it (it must not), and
+// offsets up to a page so that the page guard now and then hands the first op
+// back.
+
+/// One access of a shareable kind, at a random offset (up to the whole
+/// immediate range), on base b, into Rt (Vt for ldr_v).
+fn accessWord(comptime h: H, r: std.Random, b: u32, rt: u32) u32 {
+    return switch (h) {
+        .ldr32_i => 0xb940_0000 | (r.uintLessThan(u32, 1024) << 10) | (b << 5) | rt,
+        .ldr64_i => 0xf940_0000 | (r.uintLessThan(u32, 256) << 10) | (b << 5) | rt,
+        .str64_i => 0xf900_0000 | (r.uintLessThan(u32, 256) << 10) | (b << 5) | rt,
+        .ldp64 => 0xa940_0000 | (((r.uintLessThan(u32, 128) -% 64) & 127) << 15) | (kt.dst(r) << 10) | (b << 5) | rt,
+        .ldp64_w => 0xa8c0_0000 | (((r.uintLessThan(u32, 64) -% 32) & 127) << 15) | (kt.dst(r) << 10) | (b << 5) | rt,
+        .stp64 => 0xa900_0000 | (((r.uintLessThan(u32, 128) -% 64) & 127) << 15) | (kt.dst(r) << 10) | (b << 5) | rt,
+        .stp64_w => 0xa980_0000 | (((r.uintLessThan(u32, 64) -% 32) & 127) << 15) | (kt.dst(r) << 10) | (b << 5) | rt,
+        .ldr_v => 0xfd40_0000 | (r.uintLessThan(u32, 256) << 10) | (b << 5) | (rt & 31),
+        else => comptime unreachable,
+    };
+}
+
+fn genPair(comptime h: H, comptime h2: H) kt.Gen {
+    return struct {
+        fn g(r: std.Random, out: []u32, pc: u64) usize {
+            _ = pc;
+            const b = kt.base(r);
+            var i: usize = 0;
+            out[i] = accessWord(h, r, b, kt.dst(r));
+            i += 1;
+            switch (r.uintLessThan(u32, 4)) {
+                0 => {}, // adjacent
+                1 => { // an ALU op reading the base: the window goes on
+                    out[i] = 0x9100_0000 | (r.uintLessThan(u32, 8) << 10) | (b << 5) | kt.dst(r);
+                    i += 1;
+                },
+                2 => { // an ALU op writing the base: no fusion
+                    out[i] = 0x9100_0000 | (r.uintLessThan(u32, 8) << 10) | (b << 5) | b;
+                    i += 1;
+                },
+                else => { // two of them
+                    out[i] = 0x9100_0000 | (r.uintLessThan(u32, 8) << 10) | (b << 5) | kt.dst(r);
+                    out[i + 1] = 0x9100_0000 | (r.uintLessThan(u32, 8) << 10) | (b << 5) | kt.dst(r);
+                    i += 2;
+                },
+            }
+            out[i] = accessWord(h2, r, b, kt.dst(r));
+            i += 1;
+            return i;
+        }
+    }.g;
+}
+
+const pair_opt: kt.Opt = .{ .rounds = 200, .budget = 3000, .warm_tlb = true, .seed = 5 };
+
+fn pair(comptime h: H, comptime h2: H) !void {
+    try kt.kind(h2, genPair(h, h2), pair_opt);
+}
+
+test "a64 jit mem: fused ldr32_i pair" {
+    try pair(.ldr32_i, .ldr32_i);
+}
+test "a64 jit mem: fused ldr64_i pair" {
+    try pair(.ldr64_i, .ldr64_i);
+}
+test "a64 jit mem: fused str64_i pair" {
+    try pair(.str64_i, .str64_i);
+}
+test "a64 jit mem: fused ldp64 pair" {
+    try pair(.ldp64, .ldp64);
+}
+test "a64 jit mem: fused ldp64 then ldp64_w" {
+    try pair(.ldp64, .ldp64_w);
+}
+test "a64 jit mem: fused stp64 pair" {
+    try pair(.stp64, .stp64);
+}
+test "a64 jit mem: fused stp64_w then stp64" {
+    try pair(.stp64_w, .stp64);
+}
+test "a64 jit mem: fused ldr_v pair" {
+    try pair(.ldr_v, .ldr_v);
 }
