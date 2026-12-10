@@ -1297,9 +1297,14 @@ Workloads that need no window system of ours (so nothing waits on wland):
 - glFinish may return one wait before the GPU is done (Busy waits): a
   program that times the GPU with glFinish alone measures too little.
   Nothing else found relies on it.
-- Draw-heavy scenes run at half the relay's rate in the browser; the
-  remaining per-draw cost (state calls through emscripten) is unmeasured in
-  detail (`--glcount`). The base-vertex emulation's attribute queries are
+- Draw-heavy scenes run at half the relay's rate in the browser. Measured
+  2026-12-10 (GTX 1080, ANGLE/Vulkan; `--glcount` of the call mix): a WebGL
+  state setter costs 0.03 to 0.2 us, a synchronous round trip does
+  (`glCheckFramebufferStatus` 86 us, `glGetError` 84 us). The framebuffer
+  status is answered from a shadow of the attachments now (99% of its
+  calls, `gl/wasm/kw_gl.js`): glmark2's desktop scene 96.7 to 105.2 FPS
+  (medians of 3 interleaved rounds; 44.5 to 48.0 on SwiftShader),
+  `submitMs` 2632 to 1634. The base-vertex emulation's attribute queries are
   gone, replaced by a shadow of the attribute state: measured 2026-12-09 on
   SwiftShader, 98.5, 368.9 and 716.8 us per draw with 1, 4 and 8 attributes
   against 0.5, 1.4 and 2.2 us (medians of 7 interleaved runs of 1000 draws,
