@@ -249,6 +249,21 @@ memory changes nothing: the tier's fast path uses plain accesses too.
 - About 70 module bytes per single access (address 8, `tlbCheck` 55 with
   its hand-back, the access 5), about 12 more per further element.
 
+**Fused access windows** (`fusion`, mem.zig). Two accesses on one base
+register and one TLB entry share an address check. The window [lo, hi)
+covers both accesses' bytes (offsets from the base; o's writeback moves
+the base before the second). Whether they are on one page is known only
+at run time, so a guard checks `(va & 0xfff) + span <= 4096` and hands
+the first op back otherwise (nothing has run yet); a miss in the shared
+check hands it back the same way. Between the two accesses only ops that
+cannot leave and do not write the base are allowed, so the second address
+is the first base plus a constant. The second access has no check of its
+own: same page, same TLB entry, same permission and code flag, and the
+span covers its size (no straddle). The first access keeps its own host
+address in `l_mem`, and the second uses it as a memarg offset. Sharing
+needs two accesses of the immediate forms on the same base; it is
+in `acc`.
+
 ## Generic ops in compiled code (emit.zig, `generic`)
 
 Compiled code calls `opexec.jitGeneric(x, cpu, raw, pc)` with
