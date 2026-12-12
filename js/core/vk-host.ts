@@ -318,6 +318,23 @@ export function vkDeviceDescriptor(adapter: any): any {
 	return { label: "kwvk", requiredFeatures: VK_FEATURES.filter((f) => adapter.features.has(f)), requiredLimits };
 }
 
+/** Keep a cross-connection cache bounded: cleared whole at the bound (the live set is small). */
+function cacheSet(map: Map<string, any>, key: string, value: any, max: number): void {
+	if (map.size >= max) map.clear();
+	map.set(key, value);
+}
+
+/** A compact, stable key for SPIR-V bytes, so the connections' caches share a module by its code. */
+function spirvKey(bytes: Uint8Array): string {
+	let a = 0x811c9dc5, b = 0x9e3779b9;
+	for (let i = 0; i < bytes.length; i++) {
+		const x = bytes[i]!;
+		a = Math.imul(a ^ x, 0x01000193);
+		b = Math.imul(b + x, 0x85ebca6b);
+	}
+	return `${bytes.length.toString(36)}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
 export class VkRenderer {
 	device: any;
 	adapter: any;
@@ -338,6 +355,12 @@ export class VkRenderer {
 	/** GPU buffers/textures created for guests and not yet destroyed */
 	liveGpu = 0;
 	bglCache = new Map<string, any>();
+	/** GPUShaderModules of this device by (code key, translate opts), shared by every connection (a module is device-scoped: a lost device starts this empty) */
+	shaderCache = new Map<string, any>();
+	/** GPURenderPipeline/GPUComputePipelines by descriptor content, shared by every connection of this device */
+	pipelineCache = new Map<string, any>();
+	/** content keys of device objects a pipeline descriptor names (modules, layouts), so descriptors compare by content */
+	gpuKeys = new WeakMap<object, string>();
 	emptyBGL: any;
 	emptyBG: any;
 	pushBGL: any;
@@ -361,6 +384,8 @@ export class VkRenderer {
 		this.pushBGL = this.device.createBindGroupLayout({
 			entries: [{ binding: 0, visibility: SS.VERTEX | SS.FRAGMENT | SS.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true } }],
 		});
+		this.tag(this.emptyBGL, "B:empty");
+		this.tag(this.pushBGL, "B:push");
 		const lost: Promise<any> = this.device.lost && typeof this.device.lost.then === "function" ? this.device.lost : new Promise(() => {});
 		this.lost = lost.then((info: any) => {
 			const i = { reason: info?.reason, message: info?.message };
@@ -378,6 +403,18 @@ export class VkRenderer {
 				this.log(`kwvk: webgpu: ${e?.error?.message ?? e}`);
 			});
 		} catch {}
+	}
+
+	/** Record the content key of a device object a pipeline descriptor names (a shader module, a bind group or pipeline layout). */
+	tag(o: object, key: string): void {
+		this.gpuKeys.set(o, key);
+	}
+
+	/** Forget a pipeline whose validation failed, so the next request for it is validated in its own error scope. */
+	dropPipeline(gpu: any): void {
+		if (!gpu || typeof gpu !== "object") return;
+		const key = this.gpuKeys.get(gpu);
+		if (key) this.pipelineCache.delete(key);
 	}
 
 	log(line: string): void {
@@ -875,7 +912,17 @@ export class Conn implements VkConnection {
 		const moduleId = m.id;
 		const key = JSON.stringify(opts);
 		let t = m.cache.get(key);
-		if (!t) {
+		if (t) return t;
+		// The same code and options on another shader (or connection) already
+		// has its module: a GPUShaderModule is device-scoped, shared here by
+		// every connection of the device.
+		const shared = `${m.hash}:${key}`;
+		t = this.r.shaderCache.get(shared);
+		if (t) {
+			m.cache.set(key, t);
+			return t;
+		}
+		{
 			const t0 = performance.now();
 			let res: VkShaderResult;
 			// relink and keepReadOnly are the host's own post-passes, not translator options
@@ -934,6 +981,8 @@ export class Conn implements VkConnection {
 				: Promise.resolve(undefined);
 			t = { module, res, check };
 			m.cache.set(key, t);
+			this.r.tag(module, `M:${shared}`);
+			cacheSet(this.r.shaderCache, shared, t, 256);
 		}
 		return t;
 	}
@@ -944,9 +993,36 @@ export class Conn implements VkConnection {
 		let layout = this.bglCache.get(key);
 		if (!layout) {
 			layout = entries.length ? this.dev.createBindGroupLayout({ entries }) : this.emptyBGL;
+			if (entries.length) this.r.tag(layout, `B:${key}`);
 			this.bglCache.set(key, layout);
 		}
 		return { key, layout };
+	}
+
+	/** A GPUPipelineLayout keyed by its bind group layouts' content keys, so identical pipeline descriptors dedupe across connections. */
+	makePipelineLayout(groups: any[]): any {
+		const layout = this.dev.createPipelineLayout({ bindGroupLayouts: groups });
+		this.r.tag(layout, `PL:${groups.map((g) => this.r.gpuKeys.get(g) || "?").join(",")}`);
+		return layout;
+	}
+
+	/**
+	 * The GPURenderPipeline/GPUComputePipeline of a descriptor, shared across
+	 * the renderer's connections by its content: the modules and layouts it
+	 * names are replaced by the content keys they were tagged with (the label,
+	 * a module id, is left out of the key). A pipeline is a device object, so
+	 * a lost device starts this cache empty.
+	 */
+	createPipeline(desc: any): any {
+		const key = JSON.stringify(desc, (k, v) => (k === "label" ? undefined : v && typeof v === "object" && this.r.gpuKeys.has(v) ? this.r.gpuKeys.get(v) : v));
+		let gpu = this.r.pipelineCache.get(key);
+		if (!gpu) {
+			gpu = desc.compute ? this.dev.createComputePipeline(desc) : this.dev.createRenderPipeline(desc);
+			this.stats.pipelines++;
+			this.r.tag(gpu, key);
+			cacheSet(this.r.pipelineCache, key, gpu, 256);
+		}
+		return gpu;
 	}
 
 	/**
@@ -1024,7 +1100,7 @@ export class Conn implements VkConnection {
 					throw new Error(`the ${stage} stage needs ${storage} storage and ${uniform} uniform buffers, ${texels} texel buffers taking one of each, over the device's maxStorageBuffersPerShaderStage (${sl}) or maxUniformBuffersPerShaderStage (${ul})`);
 			}
 		}
-		const layout = this.dev.createPipelineLayout({ bindGroupLayouts: groups });
+		const layout = this.makePipelineLayout(groups);
 		const hasFloatTex = sets.some((s) => s.entries.some((e: any) => e.texture?.sampleType === "float"));
 		const hasStorageTex = sets.some((s) => s.entries.some((e: any) => e.storageTexture));
 		return { layout, sets, pushGroup, pushSize, hasFloatTex, hasStorageTex };
@@ -1191,7 +1267,7 @@ export class Conn implements VkConnection {
 		});
 		const groups = sl.map((x: any) => x.layout);
 		if (pl.pushGroup >= 0) groups.push(this.pushBGL);
-		r = { ...pl, sets: sl, layout: this.dev.createPipelineLayout({ bindGroupLayouts: groups }), refineKey: key, refined: undefined };
+		r = { ...pl, sets: sl, layout: this.makePipelineLayout(groups), refineKey: key, refined: undefined };
 		(pl.refined ||= new Map()).set(key, r);
 		return r;
 	}
@@ -1229,9 +1305,8 @@ export class Conn implements VkConnection {
 		const layout = this.pipelineLayout(root.layoutId ?? root.msg.layout, stages);
 		v = { ...root, root, stages, layout, storageFormats: formats, variants: new Map(), storageVariants: undefined };
 		if (root.kind === "compute") {
-			this.stats.pipelines++;
 			v.stage = stages[0];
-			v.gpu = this.dev.createComputePipeline({ label: "kwvk pipeline (storage formats)", layout: layout.layout, compute: { module: stages[0].module, entryPoint: stages[0].res.entryPoint } });
+			v.gpu = this.createPipeline({ label: "kwvk pipeline (storage formats)", layout: layout.layout, compute: { module: stages[0].module, entryPoint: stages[0].res.entryPoint } });
 		}
 		(root.storageVariants ||= new Map()).set(key, v);
 		return v;
@@ -1319,6 +1394,9 @@ export class Conn implements VkConnection {
 			// read-only buffers; the first reason stays if that fails too
 			if (why && p.readOnlyRetry && (await p.readOnlyRetry())) why = undefined;
 			if (!why) return msg.r ? { json: {} } : undefined;
+			// Do not let a later request (another connection) reuse a pipeline
+			// that failed here: it validates its own, in its own error scope.
+			for (const gpu of [p.gpu, ...(p.variants?.values() ?? [])]) this.r.dropPipeline(gpu);
 			p.failed = why;
 			if (msg.r && !UNUSABLE.test(why)) throw new Error(why); // fail() logs and answers err
 			this.stats.errors++;
@@ -1843,7 +1921,7 @@ const handlers: Record<string, Handler> = {
 		let code = bin;
 		if (!code.length && Array.isArray(msg.code)) code = Uint8Array.from(msg.code);
 		code = code.slice();
-		c.put(msg.id, { t: "shader", id: msg.id, code, cache: new Map(), baseBuiltins: usesBaseBuiltins(code) });
+		c.put(msg.id, { t: "shader", id: msg.id, code, hash: spirvKey(code), cache: new Map(), baseBuiltins: usesBaseBuiltins(code) });
 		return undefined;
 	},
 
@@ -2002,8 +2080,7 @@ const handlers: Record<string, Handler> = {
 			const stages = c.stages({ stages: [msg.stage] }, pl.setLayouts.length, pl.setLayouts);
 			const layout = c.pipelineLayout(msg.layout, stages);
 			const st = stages[0]!;
-			c.stats.pipelines++;
-			const gpu = c.dev.createComputePipeline({ label: `kwvk pipeline ${msg.id}`, layout: layout.layout, compute: { module: st.module, entryPoint: st.res.entryPoint } });
+			const gpu = c.createPipeline({ label: `kwvk pipeline ${msg.id}`, layout: layout.layout, compute: { module: st.module, entryPoint: st.res.entryPoint } });
 			const p: any = { t: "pipeline", kind: "compute", layout, gpu, stage: st, stages, layoutId: msg.layout, variants: new Map() };
 			// The read_write promotion (translate()) can make WebGPU refuse a
 			// shader it takes as written (ggml's matmul_id: an early return on a
@@ -2018,14 +2095,16 @@ const handlers: Record<string, Handler> = {
 					try {
 						const stages2 = c.stages({ stages: [msg.stage] }, pl.setLayouts.length, pl.setLayouts, true);
 						const layout2 = c.pipelineLayout(msg.layout, stages2);
-						c.stats.pipelines++;
-						const gpu2 = c.dev.createComputePipeline({ label: `kwvk pipeline ${msg.id} (read-only kept)`, layout: layout2.layout, compute: { module: stages2[0]!.module, entryPoint: stages2[0]!.res.entryPoint } });
+						const gpu2 = c.createPipeline({ label: `kwvk pipeline ${msg.id} (read-only kept)`, layout: layout2.layout, compute: { module: stages2[0]!.module, entryPoint: stages2[0]!.res.entryPoint } });
 						ro = { layout: layout2, gpu: gpu2, stage: stages2[0], stages: stages2, variants: new Map(), storageVariants: undefined };
 					} catch {
 						ro = undefined;
 					}
 					const scope = await c.dev.popErrorScope().catch((e: any) => e || true);
-					if (!ro || scope || (await ro.stage.check)) return false;
+					if (!ro || scope || (await ro.stage.check)) {
+						if (ro) c.r.dropPipeline(ro.gpu);
+						return false;
+					}
 					Object.assign(p, ro);
 					return true;
 				};
@@ -2330,7 +2409,6 @@ export function pipelineVariant(c: Conn, p: any, sp: any, dyn: VariantDyn, strip
 	const key = `${sp.key}|${strip}|${useBias}|${rm}|${wm}|${refined?.refineKey || ""}|${dyn.noFlip ? 1 : 0}|${JSON.stringify(eff)}`;
 	let v = p.variants.get(key);
 	if (v) return v;
-	c.stats.pipelines++;
 	const m = p.msg;
 	let vs = p.stages.find((s: any) => s.kind === "vertex");
 	const fs = p.stages.find((s: any) => s.kind === "fragment");
@@ -2436,7 +2514,7 @@ export function pipelineVariant(c: Conn, p: any, sp: any, dyn: VariantDyn, strip
 		}
 		desc.depthStencil = ds;
 	}
-	v = c.dev.createRenderPipeline(desc);
+	v = c.createPipeline(desc);
 	p.variants.set(key, v);
 	return v;
 }
@@ -2452,7 +2530,7 @@ export function computeVariant(c: Conn, p: any, refined?: any): any {
 	if (!refined) return p.gpu;
 	let v = p.variants.get(refined.refineKey);
 	if (!v) {
-		v = c.dev.createComputePipeline({ label: `kwvk pipeline (refined)`, layout: refined.layout, compute: { module: p.stage.module, entryPoint: p.stage.res.entryPoint } });
+		v = c.createPipeline({ label: `kwvk pipeline (refined)`, layout: refined.layout, compute: { module: p.stage.module, entryPoint: p.stage.res.entryPoint } });
 		p.variants.set(refined.refineKey, v);
 	}
 	return v;
