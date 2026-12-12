@@ -8,11 +8,16 @@
 // (each test's Machine.deinit resets the block cache).
 // usage: node test/kwemu-unit-wasm.mjs <unit-test.wasm> [--name NAME]
 //   --name: the label in the output (default a64)
+// KWEMU_JIT_BUSY=N: the first N compiles answer -2 (busy) instead of
+// installing, so the whole suite also runs kwemu's retry path (it must keep
+// those blocks and compile them again, never interpret them for good: the
+// suite stays green and every refusal is consumed).
 import { readFile } from "node:fs/promises";
 import { createJitHost } from "./kwemu-jit-host.mjs";
 
 const dec = new TextDecoder();
-const jit = createJitHost({ eager: true, strict: true });
+const busy = Number(process.env.KWEMU_JIT_BUSY ?? 0);
+const jit = createJitHost({ eager: true, strict: true, busy });
 const name = process.argv.includes("--name") ? process.argv[process.argv.indexOf("--name") + 1] : "a64";
 let mem, out = "";
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2]), {
@@ -40,8 +45,9 @@ for (const [test, st] of lines) console.log(`${(st.startsWith("FAIL") ? st : st.
 const n = (p) => lines.filter(([, st]) => st?.startsWith(p)).length;
 const s = jit.stats;
 console.log(`${name} unit (wasm64+jit): ${n("ok")} passed, ${n("skip")} skipped, ${failed} failed; ` +
-  `host: ${s.compiles} compiles, ${s.frees} frees, ${s.failures} compile failures, ${jit.installed()} left installed, ` +
+  `host: ${s.compiles} compiles, ${s.frees} frees, ${s.failures} compile failures, ${s.busies} busy refusals, ${jit.installed()} left installed, ` +
   `${(Number(s.compileNs) / 1e6).toFixed(0)} ms compiling ${(s.bytes / 1024).toFixed(0)} KiB`);
 for (const e of s.errors) console.log(`FAIL jit host: ${e}`);
 if (jit.installed()) console.log("FAIL jit host: slots left installed");
-if (failed || s.errors.length || jit.installed() || s.compiles === 0) process.exit(1);
+if (s.busies !== busy) console.log(`FAIL jit host: ${s.busies} busy refusals, expected ${busy}`);
+if (failed || s.errors.length || jit.installed() || s.compiles === 0 || s.busies !== busy) process.exit(1);

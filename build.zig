@@ -240,6 +240,15 @@ pub fn build(b: *std.Build) void {
     unit_a64_wasm_chain.addArgs(&.{ "--name", "a64-chain" });
     unit_a64_wasm_chain.setEnvironmentVariable("KWEMU_JIT_CHAIN", "1");
     unit_a64_wasm_chain.has_side_effects = true;
+    // And with a host whose first compiles answer -2 (busy): kwemu must keep
+    // those blocks and compile them again, never interpret them for good
+    // (the runner fails if a refused module never compiles).
+    const unit_a64_wasm_busy = b.addSystemCommand(&.{"node"});
+    unit_a64_wasm_busy.addFileArg(b.path("test/kwemu-unit-wasm.mjs"));
+    unit_a64_wasm_busy.addFileArg(unit_a64_wasm.getEmittedBin());
+    unit_a64_wasm_busy.addArgs(&.{ "--name", "a64-busy" });
+    unit_a64_wasm_busy.setEnvironmentVariable("KWEMU_JIT_BUSY", "2");
+    unit_a64_wasm_busy.has_side_effects = true;
     const test_step = b.step("test", "Run the A64 unit tests (native, and wasm64 with the JIT) and the A64 guests (native, wasm64, wasm64 with the JIT) against qemu-aarch64");
     test_step.dependOn(&b.addRunArtifact(unit_a64).step);
     test_step.dependOn(&unit_a64_wasm_run.step);
@@ -248,6 +257,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&unit_a64_wasm_v2.step);
     test_step.dependOn(&unit_a64_wasm_v2nt.step);
     test_step.dependOn(&unit_a64_wasm_chain.step);
+    test_step.dependOn(&unit_a64_wasm_busy.step);
     test_step.dependOn(&a64_e2e.step);
 }
 

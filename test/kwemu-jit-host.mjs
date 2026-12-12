@@ -29,12 +29,15 @@
 // tests' stand-in for another CPU acting during a compile).
 // KWEMU_JIT_DUMP=DIR keeps every module as DIR/NNNN.wasm (for wasm-dis).
 import { writeFileSync } from "node:fs";
-export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fma = process.env.KWEMU_JIT_FMA !== "0", tail = process.env.KWEMU_JIT_TAIL !== "0", v2 = process.env.KWEMU_JIT_V2 === "1", chain = process.env.KWEMU_JIT_CHAIN === "1" } = {}) {
+export function createJitHost({ available = true, eager = false, mem32 = false, strict = false, table: table_ = true, simd = process.env.KWEMU_JIT_SIMD !== "0", fma = process.env.KWEMU_JIT_FMA !== "0", tail = process.env.KWEMU_JIT_TAIL !== "0", v2 = process.env.KWEMU_JIT_V2 === "1", chain = process.env.KWEMU_JIT_CHAIN === "1", busy = Number(process.env.KWEMU_JIT_BUSY ?? 0) } = {}) {
   const fused = simd && fma && fusedFma();
   const wideMul = available && WebAssembly.validate(WIDE_MUL_PROBE);
-  let mem, table, hook, big = true;
+  let mem, table, hook, busyHook, big = true;
   const saved = new Map();
-  const stats = { compiles: 0, frees: 0, failures: 0, bytes: 0, compileNs: 0n, errors: [] };
+  // The first `busy` compiles answer -2 ("busy, retry later") instead of
+  // installing: kwemu must keep those blocks and compile them again later,
+  // never interpret them for good.
+  const stats = { compiles: 0, frees: 0, failures: 0, bytes: 0, compileNs: 0n, errors: [], busies: 0 };
   const idx = (slot) => (big ? BigInt(slot) : slot);
   const imports = {
     kw_host_jit_caps: () => (available ? 1 : 0) | (mem32 ? 2 : 0) | (eager ? 4 : 0) | (table_ ? 16 : 0) | (simd ? 32 : 0) | (fused ? 64 : 0) | (tail ? 128 : 0) | (v2 ? 256 : 0) | (chain ? 512 : 0) | (wideMul ? 1024 : 0),
@@ -42,7 +45,15 @@ export function createJitHost({ available = true, eager = false, mem32 = false, 
       const t0 = process.hrtime.bigint();
       try {
         if (!table) throw new Error("the module does not export __indirect_function_table");
+        // A test may refuse this compile itself (kwemu_test_take_busy, in
+        // Zig): -2 = busy, kwemu keeps the block and retries it.
+        if ((busyHook?.() ?? 0) > 0) return -2;
         const bytes = new Uint8Array(mem.buffer, Number(ptr), Number(len)).slice();
+        if (stats.busies < busy) {
+          // -2: busy, not a failure. kwemu keeps the block and retries it.
+          stats.busies++;
+          return -2;
+        }
         if (process.env.KWEMU_JIT_DUMP) writeFileSync(`${process.env.KWEMU_JIT_DUMP}/${String(stats.compiles).padStart(4, "0")}.wasm`, bytes);
         const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { memory: mem, table } });
         if (saved.has(slot)) {
@@ -86,6 +97,7 @@ export function createJitHost({ available = true, eager = false, mem32 = false, 
       table = exports.__indirect_function_table; // needed once kwemu compiles
       big = typeof table?.length === "bigint";
       hook = exports.kwemu_test_compile_hook;
+      busyHook = exports.kwemu_test_take_busy;
     },
   };
 }
