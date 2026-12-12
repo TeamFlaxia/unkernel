@@ -363,6 +363,21 @@ pub fn Fmt(comptime B: type) type {
         }
 
         fn mulCore(s: bool, ua: Un, ub: Un, rm: u32, fl: *u32) B {
+            if (B == u32) {
+                // Single precision: the two 24-bit significands multiply
+                // into a 48-bit exact product (p / 2^46 * 2^(ea+eb)), no
+                // 128-bit intermediate. p in [2^46, 2^48), so shifting the
+                // leading bit up to 62 leaves no bits below: the same
+                // normalized m and exponent as the 62-bit path, which
+                // shifts the identical (p << 78) product by 63 or 62.
+                const p: u64 = (ua.m >> extra) * (ub.m >> extra);
+                var e = ua.e + ub.e;
+                const m: u64 = if (p >> 47 != 0) blk: {
+                    e += 1;
+                    break :blk p << 15;
+                } else p << 16;
+                return roundPack(s, e, m, rm, fl);
+            }
             const p = mul64(ua.m, ub.m); // [2^124, 2^126)
             var e = ua.e + ub.e;
             var m: u64 = undefined;
@@ -429,6 +444,31 @@ pub fn Fmt(comptime B: type) type {
             const ua = unpack(a);
             const ub = unpack(b);
             var e = ua.e - ub.e;
+            if (B == u32) {
+                // Single precision: divide the 24-bit significands instead of
+                // the 62-bit ones. 24 quotient steps leave the 24 significant
+                // bits plus the round bit; the remainder is the sticky. Scaling
+                // by 2^38 lines the result up with a 62-bit significand, so
+                // roundPack sees the same rem/half comparison as the long path.
+                var x: u64 = ua.m >> extra;
+                const d: u64 = ub.m >> extra;
+                if (x < d) {
+                    x <<= 1;
+                    e -= 1;
+                }
+                var q: u64 = 1;
+                var r = x - d;
+                var i: u32 = 0;
+                while (i < mb + 1) : (i += 1) {
+                    r <<= 1;
+                    q <<= 1;
+                    if (r >= d) {
+                        r -= d;
+                        q |= 1;
+                    }
+                }
+                return roundPack(s, e, (q << (extra - 1)) | @intFromBool(r != 0), rm, fl);
+            }
             var x = ua.m;
             const d = ub.m;
             if (x < d) {
@@ -827,6 +867,181 @@ fn bits64(x: f64) u64 {
 }
 fn bits32(x: f32) u32 {
     return @bitCast(x);
+}
+
+/// Reference copy of the f32 integer paths as they were before the 24-bit
+/// significand optimization: 62-bit significands through the 128-bit
+/// multiplier and the 62-step restoring divider. The optimized paths must
+/// agree with these bit for bit, flags included.
+fn refMul32(a: u32, b: u32, rm: u32, fl: *u32) u32 {
+    if (F32.isNan(a) or F32.isNan(b)) {
+        if (F32.isSnan(a) or F32.isSnan(b)) fl.* |= NV;
+        return F32.qnan;
+    }
+    const s = F32.neg(a) != F32.neg(b);
+    const sb: u32 = if (s) F32.sign else 0;
+    if (F32.isInf(a) or F32.isInf(b)) {
+        if (F32.isZero(a) or F32.isZero(b)) {
+            fl.* |= NV;
+            return F32.qnan;
+        }
+        return sb | F32.inf;
+    }
+    if (F32.isZero(a) or F32.isZero(b)) return sb;
+    const ua = F32.unpack(a);
+    const ub = F32.unpack(b);
+    const p = mul64(ua.m, ub.m); // [2^124, 2^126)
+    var e = ua.e + ub.e;
+    const m: u64 = if (p.hi >> 61 != 0) blk: {
+        e += 1;
+        break :blk (p.hi << 1) | (p.lo >> 63) | @intFromBool((p.lo << 1) != 0);
+    } else (p.hi << 2) | (p.lo >> 62) | @intFromBool((p.lo << 2) != 0);
+    return F32.roundPack(s, e, m, rm, fl);
+}
+
+fn refDiv32(a: u32, b: u32, rm: u32, fl: *u32) u32 {
+    if (F32.isNan(a) or F32.isNan(b)) {
+        if (F32.isSnan(a) or F32.isSnan(b)) fl.* |= NV;
+        return F32.qnan;
+    }
+    const s = F32.neg(a) != F32.neg(b);
+    const sb: u32 = if (s) F32.sign else 0;
+    if (F32.isInf(a)) {
+        if (F32.isInf(b)) {
+            fl.* |= NV;
+            return F32.qnan;
+        }
+        return sb | F32.inf;
+    }
+    if (F32.isInf(b)) return sb;
+    if (F32.isZero(b)) {
+        if (F32.isZero(a)) {
+            fl.* |= NV;
+            return F32.qnan;
+        }
+        fl.* |= DZ;
+        return sb | F32.inf;
+    }
+    if (F32.isZero(a)) return sb;
+    const ua = F32.unpack(a);
+    const ub = F32.unpack(b);
+    var e = ua.e - ub.e;
+    var x = ua.m;
+    const d = ub.m;
+    if (x < d) {
+        x <<= 1;
+        e -= 1;
+    }
+    var q: u64 = 1;
+    var r = x - d;
+    var i: u32 = 0;
+    while (i < 62) : (i += 1) {
+        r <<= 1;
+        q <<= 1;
+        if (r >= d) {
+            r -= d;
+            q |= 1;
+        }
+    }
+    return F32.roundPack(s, e, q | @intFromBool(r != 0), rm, fl);
+}
+
+// The optimized 24-bit f32 mul/div paths against the reference above, for
+// every rounding mode, all exponent fields including 0/1/emaxf-1/emaxf,
+// subnormals, zeros, infinities and NaNs.
+test "fpu: f32 24-bit mul/div paths match the 62-bit reference" {
+    const specials = [_]u32{
+        0x0000_0000, 0x8000_0000, // +-0
+        0x0000_0001, 0x8000_0001, // +-min subnormal
+        0x0000_ffff, 0x8000_ffff, // subnormal with several bits
+        0x007f_ffff, 0x807f_ffff, // +-max subnormal
+        0x0080_0000, 0x8080_0000, // +-min normal
+        0x0080_0001, 0x8080_0001, // +-min normal + 1 ulp
+        0x7f7f_ffff, 0xff7f_ffff, // +-max normal
+        0x7f80_0000, 0xff80_0000, // +-inf
+        0x7fc0_0000, 0xffc0_0000, // +-qNaN
+        0x7f80_0001, 0xff80_0001, // +-sNaN
+    };
+    for (specials) |a| {
+        for (specials) |b| {
+            for (0..5) |rm| {
+                var f1: u32 = 0;
+                var f2: u32 = 0;
+                const m1 = F32.mulSlow(a, b, @intCast(rm), &f1);
+                const m2 = refMul32(a, b, @intCast(rm), &f2);
+                if (m1 != m2 or f1 != f2) {
+                    std.debug.print("mul {x} {x} rm{}: {x}/{x} ref {x}/{x}\n", .{ a, b, rm, m1, f1, m2, f2 });
+                    return error.TestUnexpectedResult;
+                }
+                f1 = 0;
+                f2 = 0;
+                const d1 = F32.divSlow(a, b, @intCast(rm), &f1);
+                const d2 = refDiv32(a, b, @intCast(rm), &f2);
+                if (d1 != d2 or f1 != f2) {
+                    std.debug.print("div {x} {x} rm{}: {x}/{x} ref {x}/{x}\n", .{ a, b, rm, d1, f1, d2, f2 });
+                    return error.TestUnexpectedResult;
+                }
+            }
+        }
+    }
+
+    var prng = std.Random.DefaultPrng.init(0x5eed_f032);
+    const rnd = prng.random();
+    const exps = [_]u32{ 0, 0, 1, 2, 125, 126, 127, 128, 129, 252, 253, 254, 255 };
+    var i: usize = 0;
+    while (i < 400_000) : (i += 1) {
+        var a = rnd.int(u32);
+        var b = rnd.int(u32);
+        switch (i % 8) {
+            0, 1, 2 => {
+                a = (a & 0x807f_ffff) | (exps[rnd.uintLessThan(usize, exps.len)] << 23);
+                b = (b & 0x807f_ffff) | (exps[rnd.uintLessThan(usize, exps.len)] << 23);
+            },
+            3 => a &= 0x800f_ffff, // subnormal significand
+            4 => b &= 0x800f_ffff,
+            5 => a &= 0x8000_0001, // zero / min subnormal / sign only
+            6 => b &= 0x8000_0001,
+            else => {},
+        }
+        for (0..5) |rm| {
+            const r: u32 = @intCast(rm);
+            var f1: u32 = 0;
+            var f2: u32 = 0;
+            const m1 = F32.mulSlow(a, b, r, &f1);
+            const m2 = refMul32(a, b, r, &f2);
+            if (m1 != m2 or f1 != f2) {
+                std.debug.print("mul {x} {x} rm{}: {x}/{x} ref {x}/{x}\n", .{ a, b, r, m1, f1, m2, f2 });
+                return error.TestUnexpectedResult;
+            }
+            f1 = 0;
+            f2 = 0;
+            const d1 = F32.divSlow(a, b, r, &f1);
+            const d2 = refDiv32(a, b, r, &f2);
+            if (d1 != d2 or f1 != f2) {
+                std.debug.print("div {x} {x} rm{}: {x}/{x} ref {x}/{x}\n", .{ a, b, r, d1, f1, d2, f2 });
+                return error.TestUnexpectedResult;
+            }
+            if (rm == RNE) {
+                // The host fast path and the integer path must stay in step.
+                var ff: u32 = 0;
+                var fs: u32 = 0;
+                const mf = F32.mul(a, b, RNE, &ff);
+                const ms = F32.mulSlow(a, b, RNE, &fs);
+                if (mf != ms or ff != fs) {
+                    std.debug.print("mul fast {x} {x}: {x}/{x} slow {x}/{x}\n", .{ a, b, mf, ff, ms, fs });
+                    return error.TestUnexpectedResult;
+                }
+                ff = 0;
+                fs = 0;
+                const df = F32.div(a, b, RNE, &ff);
+                const ds = F32.divSlow(a, b, RNE, &fs);
+                if (df != ds or ff != fs) {
+                    std.debug.print("div fast {x} {x}: {x}/{x} slow {x}/{x}\n", .{ a, b, df, ff, ds, fs });
+                    return error.TestUnexpectedResult;
+                }
+            }
+        }
+    }
 }
 
 test "fpu: fast path agrees with slow path (RNE) on random inputs" {
