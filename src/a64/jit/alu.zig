@@ -598,6 +598,11 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
                 e.k64(ones >> @intCast(o.d));
                 e.op(W.i64_and);
             }
+            // The next op may take its address from this result (a load or
+            // store of the immediate forms on this destination): then the sum
+            // is formed once (emit.zig, `foldVA`), and the destination is
+            // still written (architectural: a hand-back writes it back).
+            if (jit.foldVA(e, o, at)) return;
             cm.set(e, o.a);
         },
         .adds_i => {
@@ -1023,6 +1028,45 @@ test "a64 jit alu: mov (register, TPIDR_EL0, EXTR #0)" {
 }
 test "a64 jit alu: add_i" {
     try kt.kind(.add_i, Rel(wAddI), .{});
+}
+/// `add`/`sub` (immediate, SP forms) whose destination a load or store of
+/// the immediate forms then uses as its base: the address is formed once
+/// (emit.zig `foldVA`, mem.zig `vaOff`), the access still checking its TLB
+/// entry and handing back before it executes (page ends, the read-only page
+/// on stores, unmapped). Every immediate form the fold covers, and W forms
+/// (whose zero-extended sum is the base).
+fn genAddAccess(r: std.Random, out: []u32, pc: u64) usize {
+    _ = pc;
+    const a = if (r.uintLessThan(u32, 4) == 0) 31 else kt.dst(r); // SP (prologue-style) now and then
+    var b = kt.base(r);
+    const addend: u32 = switch (r.uintLessThan(u32, 4)) {
+        0 => 0,
+        1 => 1 + r.uintLessThan(u32, 63),
+        else => 8 * r.uintLessThan(u32, 64),
+    };
+    const sf = kt.sf(r);
+    if (sf == 0 and b == 31) b = 20; // WZR would address low memory
+    out[0] = 0x1100_0000 | sf | (r.uintLessThan(u32, 2) << 30) | (r.uintLessThan(u32, 2) << 22) | (addend << 10) | (b << 5) | a;
+    const off = r.uintLessThan(u32, 8);
+    const rt = kt.dst(r);
+    out[1] = switch (r.uintLessThan(u32, 11)) {
+        0 => 0xf940_0000 | (off << 10) | (a << 5) | rt, // ldr x
+        1 => 0xb940_0000 | (off << 10) | (a << 5) | rt, // ldr w
+        2 => 0xf900_0000 | (off << 10) | (a << 5) | rt, // str x
+        3 => 0xb900_0000 | (off << 10) | (a << 5) | rt, // str w
+        4 => 0x3940_0000 | (off << 10) | (a << 5) | rt, // ldrb
+        5 => 0x7940_0000 | (off << 10) | (a << 5) | rt, // ldrh
+        6 => 0xfd40_0000 | (off << 10) | (a << 5) | r.uintLessThan(u32, 32), // ldr d
+        7 => 0x3dc0_0000 | (off << 10) | (a << 5) | r.uintLessThan(u32, 32), // ldr q
+        8 => 0xa940_0000 | (off << 15) | (kt.dst(r) << 10) | (a << 5) | rt, // ldp x
+        9 => 0xa900_0000 | (off << 15) | (kt.dst(r) << 10) | (a << 5) | rt, // stp x
+        else => 0xf840_0000 | (((r.uintLessThan(u32, 512) -% 256) & 0x1ff) << 12) | (a << 5) | rt, // ldr x, [xa, #simm] (an unscaled form: not folded)
+    };
+    return 2;
+}
+test "a64 jit alu: add_i folds the next access's address" {
+    try kt.kind(.add_i, genAddAccess, .{ .rounds = 300, .words = 32 });
+    try kt.kind(.add_i, genAddAccess, .{ .seed = 2, .words = 40, .warm_tlb = true });
 }
 test "a64 jit alu: adds_i" {
     try kt.kind(.adds_i, Mix(wAddsI), .{});
