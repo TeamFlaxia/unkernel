@@ -108,7 +108,7 @@ describe("guest on a tailnet", { skip, concurrency: 1 }, () => {
 			};
 			/** Stats; in worker mode a snapshot taken after now (the worker sends one every second). */
 			const freshStats = async () => {
-				if (worker) await sleep(700);
+				if (worker) await sleep(1600);
 				return vm.stats();
 			};
 

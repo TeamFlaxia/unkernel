@@ -128,7 +128,7 @@ describe("guest behind an exit node", { skip, concurrency: 1 }, () => {
 			};
 			/** Stats; in worker mode a snapshot taken after now (the worker sends one every second). */
 			const freshStats = async () => {
-				if (worker) await sleep(700);
+				if (worker) await sleep(1600);
 				return vm.stats().net!;
 			};
 			/** Waits until the guest owns the tailnet address with these routes. */

@@ -1324,7 +1324,7 @@ console.log(stdout.trim());
 				await waitFor(/hello from the host[\s\S]*fetch-ok/, at);
 				if (net instanceof NetStack) assert.ok(net.stats.tcpOpened >= 1);
 				else {
-					await new Promise((r) => setTimeout(r, 700)); // the next stats snapshot
+					await new Promise((r) => setTimeout(r, 1600)); // the next stats snapshot (the worker sends one every second)
 					assert.ok(vm.stats().net!.tcpOpened >= 1, JSON.stringify(vm.stats().net));
 				}
 			} finally {
