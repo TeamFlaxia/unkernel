@@ -368,6 +368,11 @@ export class JitHost {
 	#buf: number | undefined;
 	/** The compiles were judged slow (COST_SLOW_US_PER_KIB). */
 	#slow = false;
+	/**
+	 * The KW_JIT_* overrides (V2, CHAIN, EAGER, COST), read once: tests and
+	 * the CLI pin them before the boot, which is before the first use.
+	 */
+	#env: { v2: boolean; chain: boolean; eager: boolean; cost: number | undefined } | undefined;
 
 	constructor(opts: JitHostOptions) {
 		this.#opts = opts;
@@ -438,6 +443,19 @@ export class JitHost {
 		};
 	}
 
+	/** The KW_JIT_* overrides, read once (see #env). */
+	#envs(): { v2: boolean; chain: boolean; eager: boolean; cost: number | undefined } {
+		return (this.#env ??= {
+			v2: hostEnv("KW_JIT_V2") === "1",
+			chain: hostEnv("KW_JIT_CHAIN") !== "0",
+			eager: hostEnv("KW_JIT_EAGER") === "1",
+			cost: (() => {
+				const pin = hostEnv("KW_JIT_COST");
+				return pin === "1" || pin === "2" ? Number(pin) : undefined;
+			})(),
+		});
+	}
+
 	caps(): number {
 		this.stats.requested = true;
 		this.#publish();
@@ -455,9 +473,10 @@ export class JitHost {
 		this.#tail ??= jitTail();
 		this.#wideMul ??= jitWideMul();
 		// Chaining between modules (kwemu.md) unless KW_JIT_CHAIN=0; module format v2 only with KW_JIT_V2=1.
-		const v2 = hostEnv("KW_JIT_V2") === "1", chain = this.#tail && hostEnv("KW_JIT_CHAIN") !== "0";
+		const env = this.#envs();
+		const v2 = env.v2, chain = this.#tail && env.chain;
 		// Eager compiling only for a measurement (KW_JIT_EAGER=1): every block on its first entry.
-		const eager = hostEnv("KW_JIT_EAGER") === "1";
+		const eager = env.eager;
 		return CAP_AVAILABLE | (this.#opts.memory64() ? 0 : CAP_MEM32) | (shared ? CAP_SHARED : 0) | CAP_TABLE | (this.#simd ? CAP_SIMD : 0) |
 			(this.#fma ? CAP_FMA : 0) | (this.#tail ? CAP_TAIL : 0) | (v2 ? CAP_V2 : 0) | (chain ? CAP_CHAIN : 0) | (this.#wideMul ? CAP_WIDE_MUL : 0) |
 			(eager ? CAP_EAGER : 0);
@@ -531,8 +550,8 @@ export class JitHost {
 	 */
 	#cost(): number {
 		// KW_JIT_COST=1 or 2 pins the answer (benchmarks on a loaded host).
-		const pin = hostEnv("KW_JIT_COST");
-		if (pin === "1" || pin === "2") return Number(pin);
+		const pin = this.#envs().cost;
+		if (pin !== undefined) return pin;
 		const st = this.stats;
 		if (st.compiled < COST_MIN_COMPILES || st.bytes <= 0) return 0;
 		const us = (st.compileMs * 1000) / (st.bytes / 1024);

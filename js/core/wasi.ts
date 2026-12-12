@@ -373,7 +373,13 @@ export class WasiHost {
 			clock_time_get(id: number, _precision: bigint, time: number): number {
 				const dv = w.dv();
 				if (id === CLOCK_REALTIME) {
-					dv.setBigUint64(time, realtimeNs(), true);
+					// Date.now() is an exact integer (ms): split it so that ns = ms *
+					// 1e6 fits two u32 stores exactly, without a BigInt.
+					const ms = Date.now();
+					const hi = Math.floor(ms / 4294967296), lo = ms - hi * 4294967296;
+					const low = lo * 1000000;
+					dv.setUint32(time, low >>> 0, true);
+					dv.setUint32(time + 4, hi * 1000000 + Math.floor(low / 4294967296), true);
 					return ERRNO.SUCCESS;
 				}
 				if (id > CLOCK_THREAD_CPUTIME) return ERRNO.INVAL;
