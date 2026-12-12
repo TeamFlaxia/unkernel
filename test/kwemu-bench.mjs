@@ -8,11 +8,15 @@
 //        [--wasm-only|--native-only] [--ref] [--jit] [--stats]
 // --jit adds one column per JIT host (wasm64+jit, wasm64+jit/nosimd,
 // wasm64+jit/v2, wasm64+jit/v2thr, wasm32+jit/mem32); a missing harness module
-// skips its columns.
+// skips its columns. mem32 lowers the JIT harness with wasm-opt ($WASM_OPT or
+// vendor/toolchain/binaryen/bin/wasm-opt), as a64-test.mjs does.
 // (sieve+fib = test/guest/a64/bench.c; mem/fib/fp/sha/interp = test/guest/kbench.c)
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createJitHost } from "./kwemu-jit-host.mjs";
 
 const argv = process.argv.slice(2);
@@ -40,8 +44,32 @@ const compileModule = async (name) => {
 };
 const baseModule = await compileModule("kwemu-harness.wasm");
 if (!baseModule) throw new Error(`missing ${join(prefix, "bin", "kwemu-harness.wasm")} (run zig build)`);
+const jitPath = join(prefix, "bin", "kwemu-harness-jit.wasm");
 const jitModule = withJit ? await compileModule("kwemu-harness-jit.wasm") : null;
-const jit32Module = withJit ? await compileModule("kwemu-harness-jit32.wasm") : null;
+
+/** The JIT harness lowered to memory32/table32 with Binaryen, as the kernel is (a64-test.mjs). */
+async function lowerMem32() {
+  const wasmOpt = process.env.WASM_OPT ?? fileURLToPath(new URL("../vendor/toolchain/binaryen/bin/wasm-opt", import.meta.url));
+  if (!existsSync(wasmOpt)) {
+    console.error(`skip wasm32+jit/mem32: ${wasmOpt} not found (set WASM_OPT)`);
+    return null;
+  }
+  const dir = await mkdtemp(join(tmpdir(), "kwemu-jit32-"));
+  try {
+    const out = join(dir, "kwemu-harness-jit32.wasm");
+    const p = spawnSync(wasmOpt, ["-g", "--enable-memory64", "--enable-bulk-memory", "--enable-sign-ext",
+      "--enable-nontrapping-float-to-int", "--enable-mutable-globals", "--enable-threads", "--memory64-lowering",
+      "--table64-lowering", jitPath, "-o", out], { encoding: "utf8" });
+    if (p.status !== 0) {
+      console.error(`skip wasm32+jit/mem32: wasm-opt failed: ${p.stderr.trim()}`);
+      return null;
+    }
+    return await WebAssembly.compile(await readFile(out));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+const jit32Module = withJit && jitModule ? await lowerMem32() : null;
 
 async function runWasm(elf, args, { module = baseModule, jitOpts = null, ref = false } = {}) {
   let out = "", err = "", mem;
@@ -109,9 +137,9 @@ if (wantWasm) {
       ["wasm64+jit/v2thr", { v2: true, chain: true }],
     ];
     if (jitModule) for (const [name, opts] of jitModes) modes.push([name, (elf, args) => runWasm(elf, args, { module: jitModule, jitOpts: opts })]);
-    else console.error(`skip ${jitModes.map(([n]) => n).join(", ")}: no ${join(prefix, "bin", "kwemu-harness-jit.wasm")}`);
+    else console.error(`skip ${jitModes.map(([n]) => n).join(", ")}: no ${jitPath}`);
+    // mem32 is the wasm64 JIT harness lowered with wasm-opt (lowerMem32 above).
     if (jit32Module) modes.push(["wasm32+jit/mem32", (elf, args) => runWasm(elf, args, { module: jit32Module, jitOpts: { eager: true, mem32: true } })]);
-    else console.error(`skip wasm32+jit/mem32: no ${join(prefix, "bin", "kwemu-harness-jit32.wasm")}`);
   }
 }
 
