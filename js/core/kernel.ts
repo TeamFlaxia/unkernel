@@ -417,6 +417,15 @@ export class Kernel {
 	memory64 = false;
 	/** The module imports a shared memory (a kernel linked with --shared-memory). */
 	sharedMemory = false;
+	/**
+	 * Views of the kernel's memory: it never grows (initial == maximum), so
+	 * one of each serves every call until boot replaces the memory. A new
+	 * DataView per clock read cost about 150 ns (cpu.ts).
+	 */
+	#u8!: Uint8Array;
+	#dv!: DataView;
+	/** #u8 as i32 words, for Atomics on a shared memory (undefined otherwise). */
+	#i32: Int32Array | undefined;
 	wasi!: WasiHost;
 	exports: WebAssembly.Exports | undefined;
 	/** Address of wasm_host_irqs, once instantiated. */
@@ -597,9 +606,9 @@ export class Kernel {
 	 */
 	setIrqBits(bits: number): void {
 		if (this.irqAddr === undefined) return;
-		if (this.sharedMemory) Atomics.or(new Int32Array(this.memory.buffer), this.irqAddr >> 2, bits);
+		if (this.sharedMemory) Atomics.or(this.#i32!, this.irqAddr >> 2, bits);
 		else {
-			const dv = this.dv();
+			const dv = this.#dv;
 			dv.setUint32(this.irqAddr, dv.getUint32(this.irqAddr, true) | bits, true);
 		}
 	}
@@ -607,9 +616,9 @@ export class Kernel {
 	/** Clear `bits` in wasm_host_irqs, as setIrqBits() sets them. */
 	clearIrqBits(bits: number): void {
 		if (this.irqAddr === undefined) return;
-		if (this.sharedMemory) Atomics.and(new Int32Array(this.memory.buffer), this.irqAddr >> 2, ~bits);
+		if (this.sharedMemory) Atomics.and(this.#i32!, this.irqAddr >> 2, ~bits);
 		else {
-			const dv = this.dv();
+			const dv = this.#dv;
 			dv.setUint32(this.irqAddr, dv.getUint32(this.irqAddr, true) & ~bits, true);
 		}
 	}
@@ -621,7 +630,7 @@ export class Kernel {
 	 */
 	watchIrqWord(done: () => void, timeoutMs: number): void {
 		if (!this.secondaries.length || this.irqAddr === undefined) return;
-		const r = Atomics.waitAsync(new Int32Array(this.memory.buffer), this.irqAddr >> 2, 0, timeoutMs);
+		const r = Atomics.waitAsync(this.#i32!, this.irqAddr >> 2, 0, timeoutMs);
 		if (r.async) void r.value.then(done);
 		else if (r.value === "not-equal") queueMicrotask(done);
 	}
@@ -873,11 +882,19 @@ export class Kernel {
 	}
 
 	u8(): Uint8Array {
-		return new Uint8Array(this.memory.buffer);
+		return this.#u8;
 	}
 
 	dv(): DataView {
-		return new DataView(this.memory.buffer);
+		return this.#dv;
+	}
+
+	/** (Re)make the cached views: after boot sizes the memory, and whenever it is replaced. */
+	#views(): void {
+		const b = this.memory.buffer;
+		this.#u8 = new Uint8Array(b);
+		this.#dv = new DataView(b);
+		this.#i32 = this.sharedMemory ? new Int32Array(b) : undefined;
 	}
 
 	cstr(ptr: number | bigint, max = 4096): string {
@@ -1396,6 +1413,7 @@ export class Kernel {
 		} else {
 			this.memory = this.allocateMemory(memoryMiB, initrd?.length ?? 0);
 		}
+		this.#views();
 		// The kernel reads its command line (argv[1]) and initrd (/initrd in
 		// the preopened "/") through WASI (arch/wasm/kernel/wasi.c).
 		this.wasi = new WasiHost(this, {
@@ -1433,6 +1451,7 @@ export class Kernel {
 				if (memory64 !== this.memory64) this.log(`[host] memory type guess was wrong (${e.message}); using a ${memory64 ? "64" : "32"}-bit memory`);
 				this.memory64 = memory64;
 				this.sharedMemory = shared;
+				this.#views();
 			}
 		}
 		const ex = (this.exports = instance.exports);
