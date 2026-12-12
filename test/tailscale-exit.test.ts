@@ -126,7 +126,7 @@ describe("guest behind an exit node", { skip, concurrency: 1 }, () => {
 				const r = await vm.exec("sh", ["-c", cmd]);
 				return r.stdout + r.stderr;
 			};
-			/** Stats; in worker mode a snapshot taken after now (the worker sends one every 500 ms). */
+			/** Stats; in worker mode a snapshot taken after now (the worker sends one every second). */
 			const freshStats = async () => {
 				if (worker) await sleep(700);
 				return vm.stats().net!;

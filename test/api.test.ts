@@ -889,7 +889,7 @@ console.log(stdout.trim());
 		assert.equal(rf.length, 3);
 		for (const m of rf) assert.ok(made.has(m[2]!) || (worker && m[2] === blackFnv("YUYV", 1280, 720)), `read() frame ${m[2]}`);
 		assert.deepEqual(streams, ["YUYV 320x240 30", "stop", "NV12 640x480 15", "stop", "I420 640x480 30", "stop", "YUYV 1280x720 30", "stop"]);
-		await new Promise((r) => setTimeout(r, 600)); // a worker's stats are at most 500 ms old
+		await new Promise((r) => setTimeout(r, 1600)); // a worker's stats are at most one interval (1 s) old
 		const st = vm.stats().camera;
 		assert.ok(st && st.starts === 4 && st.stops === 4 && st.frames >= 31 && (worker || st.blackFrames === 0), JSON.stringify(st));
 		assert.deepEqual(vm.camera, { format: null });
@@ -1004,7 +1004,7 @@ console.log(stdout.trim());
 		assert.ok(c.gaps >= 1, `a gap after the stall: ${c.ns.join(" ")}`);
 		// (a control a program set stays set, as the format does: the later streams keep them)
 		assert.deepEqual(streams, ["H264 320x240 30 230400 30", "stop", "H264 640x480 30 300000 12", "stop", "H264 320x240 15 300000 12", "stop", "H264 320x240 30 300000 12", "stop"]);
-		await new Promise((r) => setTimeout(r, 600)); // a worker's stats are at most 500 ms old
+		await new Promise((r) => setTimeout(r, 1600)); // a worker's stats are at most one interval (1 s) old
 		const st = vm.stats().camera!;
 		assert.ok(st.chunks && st.chunks.dropped > 0 && st.chunks.delivered >= 161 && st.chunks.tooLarge === 0 && st.blackFrames === 0, JSON.stringify(st));
 	});

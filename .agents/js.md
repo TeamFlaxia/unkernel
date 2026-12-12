@@ -545,7 +545,7 @@ parts that are easy to get wrong.
   interface, `WorkerOption`, not part of `CreateKernelOptions`, so code
   passing plain `CreateKernelOptions` (`web/src/sdk.ts`) still gets
   `KernelInstance`. `WorkerKernel` has no `kernel`; its `stats()` and
-  `disks` (`DiskState`) are the worker's latest snapshot (every 500 ms and
+  `disks` (`DiskState`) are the worker's latest snapshot (every second and
   at exit), with `uptimeMs` brought up to date.
 - Kernel loading: `createKernelInWorker()` spawns the worker and, while
   it starts, compiles the kernel on the owner's thread
@@ -1865,7 +1865,7 @@ parts that are easy to get wrong.
   the owner and the worker drives a `RemoteUsbBackend` whose every call is
   a "call" message answered by a "reply" (data transferred; `runs:
   "owner"`). The worker posts its state at each change and with the stats
-  (every 500 ms). WebUSB in dedicated workers: the spec's `USB` is
+  (every second). WebUSB in dedicated workers: the spec's `USB` is
   `[Exposed=(Worker,Window)]` and `requestDevice()` `[Exposed=Window]`;
   Chromium's blink (webusb/usb.cc, main, read 2026-11-29) allows
   `getDevices()` in a dedicated worker behind the runtime feature

@@ -791,7 +791,7 @@ function kernelModule(smp: boolean): Promise<WebAssembly.Module> {
 	return p;
 }
 
-/** The JIT and kernel counters: a worker kernel's stats() is a snapshot it sends every 500 ms. */
+/** The JIT and kernel counters: a worker kernel's stats() is a snapshot it sends every second. */
 async function snapStats(vm: KernelHandle): Promise<InstanceStats | undefined> {
 	await sleep(600);
 	try { return vm.stats(); } catch { return undefined; }

@@ -562,8 +562,17 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 		void vm.output.pipeTo(new WritableStream()).catch(() => {});
 		const stats = (): InstanceStats => (spec.compileMs === undefined ? vm.stats() : { ...vm.stats(), compileMs: spec.compileMs });
 		post({ t: "started", cmdline: vm.cmdline, memoryMiB: vm.memoryMiB, memory64: vm.memory64, stats: stats(), disks: disks(), skipped: vm.skippedDisks, distro: vm.distro });
+		// The counters as a key: uptimeMs is left out since the owner adds the time since the
+		// snapshot itself, so a tick that only advanced it needs no message.
+		const statsKey = (s: InstanceStats, d: DiskState[]): string => JSON.stringify({ stats: { ...s, uptimeMs: 0 }, disks: d });
+		let lastStats = statsKey(stats(), disks());
 		const timer = setInterval(() => {
-			post({ t: "stats", stats: stats(), disks: disks() });
+			const s = stats(), d = disks();
+			const key = statsKey(s, d);
+			if (key !== lastStats) {
+				lastStats = key;
+				post({ t: "stats", stats: s, disks: d });
+			}
 			vm.usbWorker?.postState();
 		}, spec.statsIntervalMs);
 		void vm.exited.then(async (res) => {

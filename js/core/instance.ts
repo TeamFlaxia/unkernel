@@ -543,7 +543,7 @@ export interface KernelHandle {
 	stop(res?: { code?: number; reason?: string }): Promise<ExitResult>;
 	/** Save the machine; resume it with createKernel({ restore }) (see KernelInstance.snapshot()). */
 	snapshot(opts?: SnapshotOptions): Promise<KernelSnapshot>;
-	/** Counters (in a worker: the latest snapshot, at most about 500 ms old while running). */
+	/** Counters (in a worker: the latest snapshot, at most about a second old while running). */
 	stats(): InstanceStats;
 	/** With the profile option: the samples so far (after the exit: all of them), else undefined. In a worker, a round trip. */
 	profile(): Promise<ProfileReport | undefined>;
