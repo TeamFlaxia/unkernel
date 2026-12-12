@@ -24,7 +24,7 @@
 //                                    block and compiles it again when hot),
 //                                    1 ok and compiles cost what they
 //                                    should, 2 ok and they are slow (kwemu
-//                                    doubles its compile threshold);
+//                                    shifts its compile threshold by 2^r);
 //                                    flags bit 0: f(cpu = 0) returns at once
 //   kw_host_jit_free(slot)           put the slot's original function back
 //
@@ -299,9 +299,10 @@ const KW_CPU_ICOUNT = 32;
 /**
  * Compile cost (compile, instantiation and first call, in us per KiB of
  * module over all compiles so far) from which kwemu is told that compiles
- * are slow (kw_host_jit_compile returns 2: it doubles its compile threshold,
- * src/emu/jitcore.zig costShift), and below which it is told they are not
- * (1) once they were. An i7-10700K in Node 24 compiles kwemu's modules at
+ * are slow (kw_host_jit_compile returns 2: it raises its compile threshold
+ * by two steps, src/emu/jitcore.zig costShift), and below which it is told
+ * they are not (1: one step, 2^18) once they were. An i7-10700K in Node 24
+ * compiles kwemu's modules at
  * 40-50 us/KiB; there 2^17 and 2^18 tie, and with compiles 4x as slow 2^18
  * was 7% faster (test/app-bench.mjs, 2026-12-01). Liftoff alone costs about
  * 53 us/KiB on a Galaxy S21, a desktop's engine about half the i7's.
