@@ -324,20 +324,52 @@ function usedOf(mem: Uint8Array): Uint8Array | undefined {
 export const SHARED_SNAPSHOT_BYTES = 2 ** 31;
 
 /**
+ * Whether this engine takes `new SharedArrayBuffer(bytes, { maxByteLength })`
+ * (Node, Chrome): Firefox's SharedArrayBuffer has no maxByteLength yet, and
+ * a fixed-size one of 2 GiB does not allocate there either.
+ */
+let growableShared: boolean | undefined;
+function hasGrowableShared(): boolean {
+	if (growableShared === undefined) {
+		try {
+			new SharedArrayBuffer(8, { maxByteLength: 8 });
+			growableShared = true;
+		} catch {
+			growableShared = false;
+		}
+	}
+	return growableShared;
+}
+
+/**
  * A zeroed buffer for a snapshot memory of `bytes`. One of
- * SHARED_SNAPSHOT_BYTES or more is on a SharedArrayBuffer where there is
- * one (Node, a cross-origin isolated page): Chrome neither allocates a plain
- * ArrayBuffer of 2 GiB nor posts one ("The ArrayBuffer/ArrayBufferView size
- * exceeds the supported range"), but allocates a growable
- * SharedArrayBuffer of up to 4 GiB (a fixed-size one of 2 GiB fails too) and
- * posts it, shared rather than copied (Chrome 151, 2026-11-22). A shared
- * memory crosses threads as it is: snapshot memories are not written after
- * they are made.
+ * SHARED_SNAPSHOT_BYTES or more is on a growable SharedArrayBuffer where
+ * the engine has one (Node, Chrome, a cross-origin isolated page): Chrome
+ * neither allocates a plain ArrayBuffer of 2 GiB nor posts one ("The
+ * ArrayBuffer/ArrayBufferView size exceeds the supported range"), but
+ * allocates a growable SharedArrayBuffer of up to 4 GiB (a fixed-size one
+ * of 2 GiB fails too) and posts it, shared rather than copied (Chrome 151,
+ * 2026-11-22). Where there is no growable SharedArrayBuffer (Firefox) it
+ * falls back to a plain ArrayBuffer-backed view, which that engine
+ * allocates of that size; where that cannot be allocated either it throws
+ * an error that says so. A shared memory crosses threads as it is:
+ * snapshot memories are not written after they are made.
  */
 export function newSnapshotMemory(bytes: number): Uint8Array {
-	if (bytes >= SHARED_SNAPSHOT_BYTES && typeof SharedArrayBuffer === "function")
-		return new Uint8Array(new SharedArrayBuffer(bytes, { maxByteLength: bytes }), 0, bytes);
-	return new Uint8Array(bytes);
+	if (bytes >= SHARED_SNAPSHOT_BYTES && typeof SharedArrayBuffer === "function" && hasGrowableShared()) {
+		try {
+			return new Uint8Array(new SharedArrayBuffer(bytes, { maxByteLength: bytes }), 0, bytes);
+		} catch {}
+	}
+	let memory: Uint8Array;
+	try {
+		memory = new Uint8Array(bytes);
+	} catch (e) {
+		throw new Error(`snapshot: cannot allocate ${bytes} bytes: this engine has neither a growable SharedArrayBuffer nor an ArrayBuffer this large`, { cause: e });
+	}
+	// All zero, so a restore that writes into it need not scan the chunks it leaves empty.
+	usedChunks.set(memory, new Uint8Array(Math.ceil(bytes / CHUNK)));
+	return memory;
 }
 
 /** What to transfer when posting snapshot memory `m`: its buffer, or nothing for a shared one. */
@@ -362,6 +394,7 @@ export function copySnapshotMemory(mem: Uint8Array, free: Uint8Array | null, bit
 	const out = newSnapshotMemory(mem.byteLength); // zero, and untouched pages cost nothing
 	if (!free || !bits) {
 		out.set(mem);
+		usedChunks.delete(out); // its chunks are no longer known zero
 		return { memory: out, freeBytes: 0 };
 	}
 	const used = new Uint8Array(Math.ceil(mem.byteLength / CHUNK));
@@ -430,13 +463,21 @@ export function receivedSnapshot(s: KernelSnapshot): KernelSnapshot {
  * cleared; `dstUsedEnd` is the end of what `dst` may hold (the kernel
  * image's `_end`; 0 for a new buffer), everything above it being zero.
  * `dst` gets the snapshot's used chunks, as a snapshot memory of its own.
+ *
+ * Where `dst` has a chunk map of its own (a buffer from newSnapshotMemory,
+ * which is zero, or one an earlier restore filled in), the zero check of a
+ * chunk that map says is empty is skipped: a restore then reads `dst` only
+ * where it can hold data, and one into a fresh snapshot memory reads it not
+ * at all.
  */
 export function restoreSnapshotMemory(dst: Uint8Array, src: Uint8Array, dstUsedEnd = dst.byteLength): void {
 	if (dst.byteLength !== src.byteLength || src.byteLength % CHUNK || src.byteOffset % 4 || dst.byteOffset % 4) {
 		dst.set(src);
+		usedChunks.delete(dst); // its chunks are no longer known zero
 		return;
 	}
 	const known = usedOf(src);
+	const dstKnown = usedOf(dst);
 	// With a chunk map, scan just the marked pages and keep the cheap JS exit.
 	const isZero = !known && hasSimd() ? isZeroUnindexedChunk : isZeroChunk;
 	const used = new Uint8Array(src.byteLength / CHUNK);
@@ -452,7 +493,13 @@ export function restoreSnapshotMemory(dst: Uint8Array, src: Uint8Array, dstUsedE
 			continue;
 		}
 		flush(off);
-		if (off < dstUsedEnd && !isZeroChunk(dst, off)) dst.fill(0, off, off + CHUNK);
+		// A zero chunk of the snapshot still clears dst where it may hold
+		// data: the chunks its map marks, or below dstUsedEnd without one.
+		// Above dstUsedEnd, or where its map says the chunk is empty, it is
+		// already zero.
+		if (dstKnown ? dstKnown[c] : off < dstUsedEnd) {
+			if (dstKnown || !isZeroChunk(dst, off)) dst.fill(0, off, off + CHUNK);
+		}
 	}
 	flush(src.byteLength);
 	usedChunks.set(dst, used);
