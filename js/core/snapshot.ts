@@ -324,20 +324,49 @@ function usedOf(mem: Uint8Array): Uint8Array | undefined {
 export const SHARED_SNAPSHOT_BYTES = 2 ** 31;
 
 /**
+ * Whether this engine takes `new SharedArrayBuffer(bytes, { maxByteLength })`
+ * (Node, Chrome): Firefox's SharedArrayBuffer has no maxByteLength yet, and
+ * a fixed-size one of 2 GiB does not allocate there either.
+ */
+let growableShared: boolean | undefined;
+function hasGrowableShared(): boolean {
+	if (growableShared === undefined) {
+		try {
+			new SharedArrayBuffer(8, { maxByteLength: 8 });
+			growableShared = true;
+		} catch {
+			growableShared = false;
+		}
+	}
+	return growableShared;
+}
+
+/**
  * A zeroed buffer for a snapshot memory of `bytes`. One of
- * SHARED_SNAPSHOT_BYTES or more is on a SharedArrayBuffer where there is
- * one (Node, a cross-origin isolated page): Chrome neither allocates a plain
- * ArrayBuffer of 2 GiB nor posts one ("The ArrayBuffer/ArrayBufferView size
- * exceeds the supported range"), but allocates a growable
- * SharedArrayBuffer of up to 4 GiB (a fixed-size one of 2 GiB fails too) and
- * posts it, shared rather than copied (Chrome 151, 2026-11-22). A shared
- * memory crosses threads as it is: snapshot memories are not written after
- * they are made.
+ * SHARED_SNAPSHOT_BYTES or more is on a growable SharedArrayBuffer where
+ * the engine has one (Node, Chrome, a cross-origin isolated page): Chrome
+ * neither allocates a plain ArrayBuffer of 2 GiB nor posts one ("The
+ * ArrayBuffer/ArrayBufferView size exceeds the supported range"), but
+ * allocates a growable SharedArrayBuffer of up to 4 GiB (a fixed-size one
+ * of 2 GiB fails too) and posts it, shared rather than copied (Chrome 151,
+ * 2026-11-22). Where there is no growable SharedArrayBuffer (Firefox) it
+ * falls back to a plain ArrayBuffer-backed view, which that engine
+ * allocates of that size; where that cannot be allocated either it throws
+ * an error that says so. A shared memory crosses threads as it is:
+ * snapshot memories are not written after they are made.
  */
 export function newSnapshotMemory(bytes: number): Uint8Array {
-	const memory = bytes >= SHARED_SNAPSHOT_BYTES && typeof SharedArrayBuffer === "function"
-		? new Uint8Array(new SharedArrayBuffer(bytes, { maxByteLength: bytes }), 0, bytes)
-		: new Uint8Array(bytes);
+	if (bytes >= SHARED_SNAPSHOT_BYTES && typeof SharedArrayBuffer === "function" && hasGrowableShared()) {
+		try {
+			return new Uint8Array(new SharedArrayBuffer(bytes, { maxByteLength: bytes }), 0, bytes);
+		} catch {}
+	}
+	let memory: Uint8Array;
+	try {
+		memory = new Uint8Array(bytes);
+	} catch (e) {
+		throw new Error(`snapshot: cannot allocate ${bytes} bytes: this engine has neither a growable SharedArrayBuffer nor an ArrayBuffer this large`, { cause: e });
+	}
 	// All zero, so a restore that writes into it need not scan the chunks it leaves empty.
 	usedChunks.set(memory, new Uint8Array(Math.ceil(bytes / CHUNK)));
 	return memory;
