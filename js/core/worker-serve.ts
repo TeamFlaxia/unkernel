@@ -371,12 +371,44 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 	/** kwshm reads in place on the owner's thread (a shared kernel memory with the shared transport). */
 	let shmShare: ShmShareServer | undefined;
 	const wants: Array<{ id: number; buf?: ArrayBuffer; now: boolean }> = [];
-	let spare: ArrayBuffer | undefined;
+	/**
+	 * Spare frame buffers the owner returned (transferred back, so this side
+	 * owns them), by byte length: a frame takes one instead of allocating and
+	 * keeps a few for the next. A buffer is only ever here while this side
+	 * owns it, so a frame the guest still holds is never handed back.
+	 */
+	const spareFrames = new Map<number, ArrayBuffer[]>();
 	/** idles + yields and the display's attach count when the last frame was sent. */
 	let sentRan = -1, sentGen = -1;
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
 	const ran = (vm: KernelInstance) => vm.kernel.stats.idles + vm.kernel.stats.yields;
 	const gen = (vm: KernelInstance) => vm.kernel.display.stats.attaches + vm.kernel.display.stats.detaches;
+	/** The most spare buffers kept per size (credits are answered one at a time, so a few suffice). */
+	const SPARE_FRAMES = 3;
+	/** The most kept in all, so buffers of a former display size cannot pile up. */
+	const SPARE_TOTAL = 6;
+	let spareTotal = 0;
+	/** A spare buffer of at least `n` bytes (the smallest that fits), else a new one. */
+	const takeSpare = (n: number): ArrayBuffer => {
+		let best: number | undefined;
+		for (const size of spareFrames.keys()) if (size >= n && (best === undefined || size < best)) best = size;
+		if (best === undefined) return new ArrayBuffer(n);
+		const list = spareFrames.get(best)!;
+		const buf = list.pop()!;
+		if (!list.length) spareFrames.delete(best);
+		spareTotal--;
+		return buf;
+	};
+	/** Keep a buffer the owner returned (it was transferred, so this side owns it), up to a few. */
+	const keepSpare = (buf: ArrayBuffer): void => {
+		if (spareTotal >= SPARE_TOTAL) return;
+		let list = spareFrames.get(buf.byteLength);
+		if (!list) spareFrames.set(buf.byteLength, (list = []));
+		if (list.length < SPARE_FRAMES) {
+			list.push(buf);
+			spareTotal++;
+		}
+	};
 	/**
 	 * Answer credit `i` if it is due: a frame, "unchanged" (data null; only
 	 * a fresh request gets that) or "detached" (mode null).
@@ -388,15 +420,14 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 		const w = wants[i]!;
 		if (!w.now && mode && !changed) return false;
 		wants.splice(i, 1);
-		if (w.buf) spare = w.buf;
+		if (w.buf) keepSpare(w.buf);
 		const px = mode ? d.pixels() : null;
 		if (!mode || !px || !changed) {
 			post({ t: "frame", id: w.id, mode, data: null });
 			return true;
 		}
 		const row = mode.width * 4, n = row * mode.height;
-		const buf = spare && spare.byteLength >= n ? spare : new ArrayBuffer(n);
-		spare = undefined;
+		const buf = takeSpare(n);
 		const data = new Uint8Array(buf, 0, n);
 		if (mode.stride === row) data.set(px.subarray(0, n));
 		else for (let y = 0; y < mode.height; y++) data.set(px.subarray(y * mode.stride, y * mode.stride + row), y * row);
