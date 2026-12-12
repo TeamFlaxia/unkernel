@@ -6,6 +6,9 @@
 // interpreter (kw_debug_run_ref) as a column, the "before" of the tier.
 // usage: node test/kwemu-bench.mjs [zig-out prefix] [--reps N] [--median] [--only name,name]
 //        [--wasm-only|--native-only] [--ref] [--jit] [--stats]
+// --jit adds one column per JIT host (wasm64+jit, wasm64+jit/nosimd,
+// wasm64+jit/v2, wasm64+jit/v2thr, wasm32+jit/mem32); a missing harness module
+// skips its columns.
 // (sieve+fib = test/guest/a64/bench.c; mem/fib/fp/sha/interp = test/guest/kbench.c)
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -23,18 +26,28 @@ const reps = Number(opt("--reps", "3"));
 const median = argv.includes("--median");
 const only = opt("--only", "")?.split(",").filter(Boolean);
 const withRef = argv.includes("--ref");
-// --jit: wasm64 runs the JIT (the JS host of kwemu-jit-host.mjs) instead of the decoded tier only
+// --jit: adds the JIT-family columns (one per host option set below); wasm64 alone is the decoded tier
 const withJit = argv.includes("--jit");
 // --stats: print the harness's counters (from a -Dkwemu-stats build) per run
 const showStats = argv.includes("--stats");
 const guestDir = join(prefix, "guest", "a64");
 const dec = new TextDecoder();
-const wasmModule = await WebAssembly.compile(await readFile(join(prefix, "bin", withJit ? "kwemu-harness-jit.wasm" : "kwemu-harness.wasm")));
+// The harness modules: the plain one (decoded tier), the wasm64 JIT harness and
+// the wasm32 JIT harness (mem32). A missing or unbuildable module skips its columns.
+const compileModule = async (name) => {
+  try { return await WebAssembly.compile(await readFile(join(prefix, "bin", name))); }
+  catch { return null; }
+};
+const baseModule = await compileModule("kwemu-harness.wasm");
+if (!baseModule) throw new Error(`missing ${join(prefix, "bin", "kwemu-harness.wasm")} (run zig build)`);
+const jitModule = withJit ? await compileModule("kwemu-harness-jit.wasm") : null;
+const jit32Module = withJit ? await compileModule("kwemu-harness-jit32.wasm") : null;
 
-async function runWasm(elf, args, ref) {
+async function runWasm(elf, args, { module = baseModule, jitOpts = null, ref = false } = {}) {
   let out = "", err = "", mem;
-  const stub = () => 0; // a library built with -Dkwemu-jit imports the JIT host; A64 never calls it
-  const jit = withJit ? createJitHost() : null;
+  // A module built with -Dkwemu-jit imports the host even when no JIT is wanted:
+  // instantiate it with a host that never compiles (as a64-test.mjs does).
+  const jit = jitOpts ? createJitHost(jitOpts) : WebAssembly.Module.imports(module).some((i) => i.module === "unkernel") ? createJitHost({ available: false }) : null;
   const imports = {
     env: {
       host_write: (fd, ptr, len) => {
@@ -43,9 +56,9 @@ async function runWasm(elf, args, ref) {
       },
       host_now_ns: () => Number(process.hrtime.bigint()),
     },
-    unkernel: jit?.imports ?? { kw_host_jit_caps: stub, kw_host_jit_compile: () => -1, kw_host_jit_free: () => {} },
   };
-  const inst = await WebAssembly.instantiate(wasmModule, imports);
+  if (jit) imports.unkernel = jit.imports;
+  const inst = await WebAssembly.instantiate(module, imports);
   const ex = inst.exports;
   jit?.attach(ex);
   mem = ex.memory;
@@ -76,10 +89,30 @@ const cases = [
 ].filter((c) => !only?.length || only.includes(c.name));
 
 const modes = [];
-for (const [m, run] of [["native", runNative], ["wasm64", runWasm]]) {
-  if ((argv.includes("--wasm-only") && m === "native") || (argv.includes("--native-only") && m === "wasm64")) continue;
-  if (withRef) modes.push([`${m} ref`, (elf, args) => run(elf, args, true)]);
-  modes.push([m, (elf, args) => run(elf, args, false)]);
+const wantNative = !argv.includes("--wasm-only");
+const wantWasm = !argv.includes("--native-only");
+if (wantNative) {
+  if (withRef) modes.push(["native ref", (elf, args) => runNative(elf, args, true)]);
+  modes.push(["native", (elf, args) => runNative(elf, args, false)]);
+}
+if (wantWasm) {
+  if (withRef) modes.push(["wasm64 ref", (elf, args) => runWasm(elf, args, { ref: true })]);
+  modes.push(["wasm64", (elf, args) => runWasm(elf, args)]);
+  if (withJit) {
+    // The JIT hosts of test/a64-test.mjs, one column per option set. The options
+    // are the caps the KWEMU_JIT_* variables select (SIMD=0, V2=1, CHAIN=1);
+    // mem32 is the wasm32 module's caps bit 1.
+    const jitModes = [
+      ["wasm64+jit", { eager: true }],
+      ["wasm64+jit/nosimd", { eager: true, simd: false }],
+      ["wasm64+jit/v2", { eager: true, v2: true, chain: true }],
+      ["wasm64+jit/v2thr", { v2: true, chain: true }],
+    ];
+    if (jitModule) for (const [name, opts] of jitModes) modes.push([name, (elf, args) => runWasm(elf, args, { module: jitModule, jitOpts: opts })]);
+    else console.error(`skip ${jitModes.map(([n]) => n).join(", ")}: no ${join(prefix, "bin", "kwemu-harness-jit.wasm")}`);
+    if (jit32Module) modes.push(["wasm32+jit/mem32", (elf, args) => runWasm(elf, args, { module: jit32Module, jitOpts: { eager: true, mem32: true } })]);
+    else console.error(`skip wasm32+jit/mem32: no ${join(prefix, "bin", "kwemu-harness-jit32.wasm")}`);
+  }
 }
 
 console.log(`| benchmark | Minsns | ${modes.map(([m]) => `${m} MIPS`).join(" | ")} | checksum |`);
