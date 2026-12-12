@@ -363,6 +363,21 @@ pub fn Fmt(comptime B: type) type {
         }
 
         fn mulCore(s: bool, ua: Un, ub: Un, rm: u32, fl: *u32) B {
+            if (B == u32) {
+                // Single precision: the two 24-bit significands multiply
+                // into a 48-bit exact product (p / 2^46 * 2^(ea+eb)), no
+                // 128-bit intermediate. p in [2^46, 2^48), so shifting the
+                // leading bit up to 62 leaves no bits below: the same
+                // normalized m and exponent as the 62-bit path, which
+                // shifts the identical (p << 78) product by 63 or 62.
+                const p: u64 = (ua.m >> extra) * (ub.m >> extra);
+                var e = ua.e + ub.e;
+                const m: u64 = if (p >> 47 != 0) blk: {
+                    e += 1;
+                    break :blk p << 15;
+                } else p << 16;
+                return roundPack(s, e, m, rm, fl);
+            }
             const p = mul64(ua.m, ub.m); // [2^124, 2^126)
             var e = ua.e + ub.e;
             var m: u64 = undefined;
@@ -429,6 +444,31 @@ pub fn Fmt(comptime B: type) type {
             const ua = unpack(a);
             const ub = unpack(b);
             var e = ua.e - ub.e;
+            if (B == u32) {
+                // Single precision: divide the 24-bit significands instead of
+                // the 62-bit ones. 24 quotient steps leave the 24 significant
+                // bits plus the round bit; the remainder is the sticky. Scaling
+                // by 2^38 lines the result up with a 62-bit significand, so
+                // roundPack sees the same rem/half comparison as the long path.
+                var x: u64 = ua.m >> extra;
+                const d: u64 = ub.m >> extra;
+                if (x < d) {
+                    x <<= 1;
+                    e -= 1;
+                }
+                var q: u64 = 1;
+                var r = x - d;
+                var i: u32 = 0;
+                while (i < mb + 1) : (i += 1) {
+                    r <<= 1;
+                    q <<= 1;
+                    if (r >= d) {
+                        r -= d;
+                        q |= 1;
+                    }
+                }
+                return roundPack(s, e, (q << (extra - 1)) | @intFromBool(r != 0), rm, fl);
+            }
             var x = ua.m;
             const d = ub.m;
             if (x < d) {
