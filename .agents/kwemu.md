@@ -89,9 +89,11 @@ block is shaped is the ISA's (a64/tier.md).
   write-TLB entries carry `code_flag`, which sends stores to the slow
   path; when a page gets its first marked chunk, a reverse map from host
   page to write-TLB entries (`WRmap`) finds its entries without a scan of
-  the write TLB. A page that finds its set full takes the way of another page,
-  whose generations are retired, so its blocks revalidate (and mark again)
-  before they run. A page whose stores missed its marked chunks 255 times
+  the write TLB, and a second one (`XRmap`) finds the exec-TLB entries
+  that map a page, so retiring a page's generations or checking whether
+  any entry maps it does not scan the exec TLB. A page that finds its
+  set full takes the way of another page, whose generations are retired,
+  so its blocks revalidate (and mark again) before they run. A page whose stores missed its marked chunks 255 times
   since it was last checked loses its marks if no exec-TLB entry maps it
   (then none of its blocks is valid, and each marks again when it is
   revalidated): a frame that held code of an unmapped mapping or of a
@@ -121,7 +123,7 @@ block is shaped is the ISA's (a64/tier.md).
   loop otherwise never got compiled.
 - **Cache.** 32K block slots, 413K op slots (6.45 MiB of the 9 MiB
   `KW_CPU_SIZE`; the data TLBs past 1024 entries each, their fill log
-  and the reverse map take 35K). The op arena has a nursery (285K slots)
+  and the reverse maps take 35K). The op arena has a nursery (285K slots)
   where blocks are decoded and a tenured ring (128K, `ten_default`) where a block's ops
   are copied when it is compiled. When the nursery fills, only its ops
   are discarded: blocks keep their table entry with pc, host and compile
@@ -827,8 +829,8 @@ perl-k6 -6.5% (the conversions), python start -5.3%, claude -4.4%, bun
   is 1.9-2.2% faster than at 1024 entries.
 - *16384 rather than 4096.* 4096 entries gain less (sum -2.3% against
   -3.8%, 4 rounds) and left perl-k5 at +4.8%.
-- *Memory.* 544.5 KiB per CPU (the TLBs past 1024 entries, the log and
-  the 64 KiB map) come out of the op nursery: 35K of 320K ops, with
+- *Memory.* 546 KiB per CPU (the TLBs past 1024 entries, the log and
+  the 65.5 KiB maps) come out of the op nursery: 35K of 320K ops, with
   `KW_CPU_SIZE` and the ABI unchanged. npm resets the nursery 51 times
   per run instead of 44 and is still faster; the same shrink alone
   costs npm about 1%.
