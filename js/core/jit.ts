@@ -20,6 +20,8 @@
 //                                    env.memory and maybe env.table, exports
 //                                    "f") and install "f"
 //                                    in table slot `slot`; 0 ok, -1 failed,
+//                                    -2 busy (retry later: kwemu keeps the
+//                                    block and compiles it again when hot),
 //                                    1 ok and compiles cost what they
 //                                    should, 2 ok and they are slow (kwemu
 //                                    doubles its compile threshold);
@@ -76,8 +78,9 @@
 // pages, never touched, take address space only. Elsewhere it does
 // (JavaScriptCore on a phone is short of address space; in Bun its buffers
 // are zero-filled, so an undetached one holds memory). If an engine still
-// does not collect, compiles are refused (-1, kwemu interprets those
-// blocks) while RETAINED_LIMIT freed modules are uncollected.
+// does not collect, compiles are refused (-2: kwemu keeps the block and
+// retries it when hot again) while RETAINED_LIMIT freed modules are
+// uncollected.
 
 /** JIT counters of one kernel (Kernel.jit.stats). */
 export interface JitStats {
@@ -465,9 +468,11 @@ export class JitHost {
 		if (st.retained >= this.#nudgeAt) this.#nudge();
 		if (st.retained >= this.#limit) {
 			// Not a failure: the engine has not caught up with collecting yet.
+			// -2 tells kwemu so: it keeps the block and retries it when hot
+			// again, instead of interpreting it for good.
 			if (st.refused++ === 0) this.#opts.log?.(`[jit] ${st.retained} freed modules not collected by the engine yet; refusing compiles until it catches up`);
 			this.#publish();
-			return -1;
+			return -2;
 		}
 		const t0 = performance.now();
 		try {

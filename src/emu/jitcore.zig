@@ -29,10 +29,13 @@
 //!       Compile the `len` bytes at `ptr` (a module importing env.memory,
 //!       and env.table where bit 4 of the caps says so, and exporting
 //!       function "f") and install "f" into table slot `slot`.
-//!       0 = installed, < 0 = failed (the slot is left as it was), > 0 =
-//!       installed, and the host's compiles cost so much that the compile
-//!       threshold should be the built-in one times 2^(result - 1), at most
-//!       2^`max_cost_shift` (`costShift`; 1 = the built-in one again). flags
+//!       0 = installed, -1 = failed (the slot is left as it was), -2 = busy
+//!       (the host cannot compile now, e.g. its engine has not collected
+//!       yet; the block keeps its countdown and is retried when hot again),
+//!       > 0 = installed, and the host's compiles cost so much that the
+//!       compile threshold should be the built-in one times 2^(result - 1),
+//!       at most 2^`max_cost_shift` (`costShift`; 1 = the built-in one
+//!       again). flags
 //!       bit 0 (`compile_warm`): f(x, 0, irqp, jl) returns 0 at once, so the
 //!       host may call it to make a lazy engine compile f inside the call.
 //!   kw_host_jit_free(slot: u32)
@@ -236,6 +239,9 @@ pub const State = if (enabled) extern struct {
     handbacks: u64,
     /// Host compile failures and oversized modules.
     fails: u64,
+    /// Host compile refusals that are transient (-2: busy; the block keeps
+    /// counting and is retried when hot again).
+    busies: u64,
     /// Modules emitted again for a shorter prefix (did not fit the buffer).
     shortened: u64,
     /// Blocks whose first op is not supported.
@@ -1918,6 +1924,14 @@ pub fn Jit(comptime I: type) type {
             st.max_bytes = @max(st.max_bytes, @as(u32, @intCast(len)));
             st.size[i] = @intCast(len);
             const r = kw_host_jit_compile(&st.buf, len, tableSlot(i), compile_warm);
+            if (r == -2) {
+                // The host is busy (its engine has not collected yet):
+                // transient, so keep the block eligible and retry when it is
+                // hot again, instead of interpreting it for good.
+                if (hot) b.jx.st = st.threshold;
+                st.busies += 1;
+                return;
+            }
             if (r < 0) {
                 if (hot) b.jx.st = never;
                 st.fails += 1;
