@@ -130,7 +130,7 @@ const ppn_mask: u64 = (1 << 44) - 1;
 
 /// Block table: 2-way set associative (a pair of hot blocks whose pcs
 /// collide must not evict each other forever).
-const nsets = 16384;
+pub const nsets = 16384;
 const nblocks = 2 * nsets;
 /// Op arena (16 bytes per op, 6.45 MiB). With 128K ops, node's startup
 /// filled it every ~2M instructions (about 270 resets per `npx --version`,
@@ -177,9 +177,18 @@ pub const Slot = extern struct { lo: u64, hi: u64 };
 /// The ISA-neutral JIT core (block state, slots, cache hooks).
 const jc = @import("jitcore.zig");
 
-pub const Block = extern struct {
+/// Hot half of a block-table entry: the fields `lookupIn` reads on its fast
+/// path. A separate array, so a lookup touches two 16-byte entries instead
+/// of two whole blocks.
+pub const BlockHot = extern struct {
     pc: u64,
     tgen: u64,
+};
+
+/// Cold half of a block-table entry: everything the fast path does not read.
+/// Callers get a `*Block` (an index into `BlockTable.cold`); the hot half of
+/// the same entry is `cpu.priv.blocks.hot[indexOf(b)]`.
+pub const Block = extern struct {
     /// Host address of the first instruction.
     host: u64,
     /// pc after the last instruction (terminator fall-through / link value).
@@ -194,6 +203,29 @@ pub const Block = extern struct {
     /// JIT tier (-Dkwemu-jit): compile countdown / compiled slot (see
     /// jitcore.zig); empty otherwise.
     jx: jc.BlockState = .{},
+};
+
+/// The block table: `hot` and `cold` are parallel arrays with the same index
+/// (`blockSet(pc)`, +1 for way 1). Splitting them keeps the hot lookup out
+/// of the cold fields' cache lines.
+pub const BlockTable = extern struct {
+    hot: [nblocks]BlockHot,
+    cold: [nblocks]Block,
+
+    pub inline fn hotAt(self: *BlockTable, i: usize) *BlockHot {
+        return &self.hot[i];
+    }
+    /// Index of a cold entry (`blockIndex` in jitcore.zig keeps this
+    /// arithmetic).
+    pub inline fn indexOf(self: *const BlockTable, b: *const Block) usize {
+        return (@intFromPtr(b) - @intFromPtr(&self.cold)) / @sizeOf(Block);
+    }
+    pub inline fn hotOf(self: *const BlockTable, b: *const Block) *const BlockHot {
+        return &self.hot[self.indexOf(b)];
+    }
+    pub inline fn pcOf(self: *const BlockTable, b: *const Block) u64 {
+        return self.hotOf(b).pc;
+    }
 };
 
 /// A page's code mark: `key` is the host page | 1, with the count of stores
@@ -356,7 +388,7 @@ const Priv = extern struct {
     wrmap: WRmap,
     tlb_x: [2 * tlb_n]XTlb,
     marks: [nmarks]Mark,
-    blocks: [nblocks]Block,
+    blocks: BlockTable,
     /// Per set: the way the next new block replaces.
     victim: [nsets]u8,
     ops: [nops]Slot,
@@ -862,13 +894,13 @@ pub const Cpu = extern struct {
     /// kw_set_isa, kw_host_reset, tests).
     pub fn resetCache(self: *Cpu) void {
         count(self, "resets", 1);
-        if (stats_on) for (&self.priv.blocks) |*b| a64_tier.axLost(self, b, true);
+        if (stats_on) for (&self.priv.blocks.cold) |*b| a64_tier.axLost(self, b, true);
         if (jc.enabled) jc.releaseAll(self);
         // Volatile stores: no memset import in the wasm object.
-        const bs: [*]volatile Block = &self.priv.blocks;
+        const hs: [*]volatile BlockHot = &self.priv.blocks.hot;
         for (0..nblocks) |i| {
-            bs[i].pc = std.math.maxInt(u64);
-            bs[i].tgen = no_tgen;
+            hs[i].pc = std.math.maxInt(u64);
+            hs[i].tgen = no_tgen;
         }
         self.clearMarks();
         self.priv.ops_used = 0;
@@ -905,14 +937,15 @@ pub const Cpu = extern struct {
         // block would bring back the marks of code that is gone (another
         // process's, an unmapped JIT page's) at every reset.
         self.clearMarks();
-        const bs: [*]volatile Block = &self.priv.blocks;
+        const hs: [*]volatile BlockHot = &self.priv.blocks.hot;
+        const bs: [*]volatile Block = &self.priv.blocks.cold;
         for (0..nblocks) |i| {
-            if (bs[i].pc == std.math.maxInt(u64) or bs[i].op == op_gone) continue;
+            if (hs[i].pc == std.math.maxInt(u64) or bs[i].op == op_gone) continue;
             if (bs[i].op < self.priv.nursery) {
                 if (jc.enabled) std.debug.assert(bs[i].jx.st < jc.compiled);
                 bs[i].op = op_gone;
-                bs[i].tgen = no_tgen;
-            } else if (bs[i].tgen != 0 and bs[i].tgen == self.execGen(bs[i].pc)) {
+                hs[i].tgen = no_tgen;
+            } else if (hs[i].tgen != 0 and hs[i].tgen == self.execGen(hs[i].pc)) {
                 _ = self.markChunks(bs[i].host & ~page_mask, bs[i].mask);
             }
         }
@@ -932,12 +965,13 @@ pub const Cpu = extern struct {
     pub fn resetTenured(self: *Cpu) void {
         if (stats_on) a64_tier.axTenReset(self);
         if (jc.enabled) jc.releaseAll(self);
-        const bs: [*]volatile Block = &self.priv.blocks;
+        const hs: [*]volatile BlockHot = &self.priv.blocks.hot;
+        const bs: [*]volatile Block = &self.priv.blocks.cold;
         for (0..nblocks) |i| {
-            if (bs[i].pc == std.math.maxInt(u64) or bs[i].op == op_gone) continue;
+            if (hs[i].pc == std.math.maxInt(u64) or bs[i].op == op_gone) continue;
             if (bs[i].op >= self.priv.nursery) {
                 bs[i].op = op_gone;
-                bs[i].tgen = no_tgen;
+                hs[i].tgen = no_tgen;
             }
         }
         self.priv.ten_head = self.priv.nursery;
@@ -977,12 +1011,12 @@ pub const Cpu = extern struct {
         while (self.priv.ten_head + n - self.priv.ten_tail > self.priv.ten_mask + 1) {
             const r = self.tenRecord(self.priv.ten_tail);
             if (r.block != no_block) {
-                const b = &self.priv.blocks[r.block];
+                const b = &self.priv.blocks.cold[r.block];
                 if (b.op == self.priv.ten_tail + 1) {
                     if (stats_on) a64_tier.axTenEvict(self, b);
                     if (jc.enabled) jc.evict(self, b);
                     b.op = op_gone;
-                    b.tgen = no_tgen;
+                    self.priv.blocks.hot[r.block].tgen = no_tgen;
                 }
             }
             self.priv.ten_tail += r.size;
@@ -1009,7 +1043,7 @@ pub const Cpu = extern struct {
         self.tenMakeRoom(need);
         const head = self.priv.ten_head;
         self.tenRecord(head).* = .{
-            .block = @intCast((@intFromPtr(b) - @intFromPtr(&self.priv.blocks)) / @sizeOf(Block)),
+            .block = @intCast(self.priv.blocks.indexOf(b)),
             .size = @intCast(need),
         };
         const src: [*]const volatile Slot = @ptrCast(&self.priv.ops[b.op]);
@@ -1123,10 +1157,11 @@ pub const Cpu = extern struct {
         const x = self.priv.tlb_x[2 * @as(usize, @intCast((pc >> page_shift) & (tlb_n - 1))) ..][0..2];
         const g0 = x[0].gen;
         const g1 = x[1].gen;
-        const b0 = &self.priv.blocks[set];
-        if (b0.pc == pc and (b0.tgen == g0 or b0.tgen == g1)) return b0;
-        const b1 = &self.priv.blocks[set + 1];
-        if (b1.pc == pc and (b1.tgen == g0 or b1.tgen == g1)) return b1;
+        const hot = &self.priv.blocks.hot;
+        const h0 = &hot[set];
+        if (h0.pc == pc and (h0.tgen == g0 or h0.tgen == g1)) return &self.priv.blocks.cold[set];
+        const h1 = &hot[set + 1];
+        if (h1.pc == pc and (h1.tgen == g0 or h1.tgen == g1)) return &self.priv.blocks.cold[set + 1];
         return self.lookupSlow(D, set, pc);
     }
 
@@ -1135,9 +1170,11 @@ pub const Cpu = extern struct {
         try D.check(pc);
         const host = try self.execHost(pc);
         const gen = self.execGen(pc);
-        for (self.priv.blocks[set..][0..2]) |*b| {
-            if (b.pc == pc and b.host == host and b.op != op_gone and D.validate(self, b)) {
-                b.tgen = gen;
+        for (set..set + 2) |i| {
+            const h = &self.priv.blocks.hot[i];
+            const b = &self.priv.blocks.cold[i];
+            if (h.pc == pc and b.host == host and b.op != op_gone and D.validate(self, b)) {
+                h.tgen = gen;
                 self.markCode(host & ~page_mask, b.mask);
                 count(self, "revalidated", 1);
                 return b;
@@ -1146,22 +1183,24 @@ pub const Cpu = extern struct {
         count(self, "decoded", 1);
         const v = &self.priv.victim[set / 2];
         // Reuse a way that already holds this pc (stale copy), else the victim.
-        const way: usize = if (self.priv.blocks[set].pc == pc) 0 else if (self.priv.blocks[set + 1].pc == pc) 1 else blk: {
-            const w = if (jc.enabled) jc.victim(self, self.priv.blocks[set..][0..2], v.*) else v.*;
+        const way: usize = if (self.priv.blocks.hot[set].pc == pc) 0 else if (self.priv.blocks.hot[set + 1].pc == pc) 1 else blk: {
+            const w = if (jc.enabled) jc.victim(self, self.priv.blocks.cold[set..][0..2], v.*) else v.*;
             v.* ^= 1;
             break :blk w;
         };
-        const b = &self.priv.blocks[set + way];
+        const b = &self.priv.blocks.cold[set + way];
+        const h = &self.priv.blocks.hot[set + way];
         if (self.priv.ops_used + D.max_slots > self.priv.nursery) self.resetNursery();
         // The same pc and host decoded again (after a reset discarded its
         // ops, or with new contents): it goes on counting towards the
         // compile threshold.
-        const heat: u32 = if (jc.enabled and b.pc == pc and b.host == host and b.jx.st < jc.compiled) b.jx.st else jc.never;
+        const heat: u32 = if (jc.enabled and h.pc == pc and b.host == host and b.jx.st < jc.compiled) b.jx.st else jc.never;
         if (stats_on) a64_tier.axDecode(self, b, pc, host);
         if (stats_on and heat == jc.never) a64_tier.axLost(self, b, false);
         if (jc.enabled) jc.drop(self, b); // its code belongs to the old contents
         D.decode(self, b, pc, host);
-        b.tgen = gen;
+        h.pc = pc;
+        h.tgen = gen;
         b.jx = if (jc.enabled) jc.newBlock(self) else .{};
         if (jc.enabled and heat != jc.never) b.jx.st = heat;
         self.markCode(host & ~page_mask, b.mask);
@@ -1173,7 +1212,6 @@ pub const Cpu = extern struct {
         comptime std.debug.assert(@sizeOf(T) == @sizeOf(Slot) and @alignOf(T) <= @alignOf(Slot));
         return @ptrCast(&self.priv.ops);
     }
-
 };
 
 comptime {
