@@ -186,14 +186,19 @@ vs 110 MIPS); a64/performance.md has the thresholds tried. The threshold
 follows the host's compile cost: `jit.ts` tells kwemu in each compile's
 result whether its compiles are slow (over 68 µs per KiB of module for
 compile, instantiation and first call, judged after 64 compiles; back
-below 54), and blocks decoded from then on count 2^18 (`costShift`, at
-most `max_cost_shift` = one step). An i7-10700K in Node 24 compiles at
+below 54), and blocks decoded from then on count 2^18 while they are
+normal and 2^19 while they are slow (`costShift`: one step, at most
+`max_cost_shift` = two). A host that compiles synchronously inside the
+import, as SpiderMonkey does, pays for the whole module there and can
+need 2^19. An i7-10700K in Node 24 compiles at
 40-50 µs/KiB (a Galaxy S21's Liftoff alone about 53). There, in the sum of
 `test/app-bench.mjs`'s commands (two sessions, 3 boots each, 2026-12-01),
 2^17 and 2^18 tie (-0.6%, -1.2%) and 2^16 is 8% slower; with every compile
 made 2x as slow (a spin after it) 2^18 was 4.8% and the adaptive
 threshold 2.1% faster than 2^17, at 4x 6.8% and 7.7% (adaptive 7.0%),
-while 2^16 was 12% slower and 2^19 (one boot) no better than 2^17. The
+while 2^16 was 12% slower and 2^19 (one boot) no better than 2^17; the
+cap, not the ratchet, was the win (the adaptive threshold alone moved
+little), so the built-in threshold stays 2^17. The
 Perl kernels (`work.pl 1`) compile about 1% of their time and moved only
 within their noise (about ±8%).
 
