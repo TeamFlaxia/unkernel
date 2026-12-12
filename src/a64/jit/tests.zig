@@ -420,8 +420,9 @@ test "a64 jit: a busy host is retried, the block is not interpreted for good" {
     // and is compiled on a later pass, instead of being marked never.
     try t.expectEqual(@as(u32, mach.EV_BUDGET), m.run(100_000));
     try t.expectEqual(@as(u64, 1), jitStats(&m).busies);
-    const blk = for (m.cpu.priv.blocks[kwemu.blockSet(0x10000)..][0..2]) |*x| {
-        if (x.pc == 0x10000) break x;
+    const set = kwemu.blockSet(0x10000);
+    const blk = blk: for (set..set + 2) |i| {
+        if (m.cpu.priv.blocks.hot[i].pc == 0x10000) break :blk &m.cpu.priv.blocks.cold[i];
     } else return error.TestUnexpectedResult;
     try t.expect(blk.jx.st >= jc.compiled);
 }
