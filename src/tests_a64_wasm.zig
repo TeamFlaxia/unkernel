@@ -11,6 +11,12 @@ export fn kwemu_test_compile_hook() void {
     jit_tests.compileHook();
 }
 
+/// Called by the JIT host before every compile: how many of them answer -2
+/// (busy) instead of installing.
+export fn kwemu_test_take_busy() u32 {
+    return jit_tests.takeBusy();
+}
+
 test {
     _ = @import("a64/tier_tests.zig");
     _ = @import("a64/jit/emit.zig");

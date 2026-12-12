@@ -33,7 +33,17 @@ pub const Hook = struct {
     /// Called after every compile (after the above), with the compile's
     /// number (1, 2, ...): a family test's own stand-in for another CPU.
     call: ?*const fn (n: u32) void = null,
+    /// The next compiles answer -2 (busy) instead of installing: the host
+    /// takes this before compiling (tests_a64_wasm.zig exports the taker).
+    busy: u32 = 0,
 };
+
+/// Consume `Hook.busy` (the test host calls this before every compile).
+pub fn takeBusy() u32 {
+    const n = hook.busy;
+    hook.busy = 0;
+    return n;
+}
 pub var hook: Hook = .{};
 
 pub fn compileHook() void {
@@ -397,6 +407,23 @@ test "a64 jit: a compiled self-loop retires exactly its budget" {
         try t.expectEqual(@as(u64, 7), m.regs.x[0]);
         if (jc.enabled and budget >= 1000) try t.expect(jitStats(&m).entries <= 2);
     }
+}
+
+test "a64 jit: a busy host is retried, the block is not interpreted for good" {
+    if (!jc.enabled) return error.SkipZigTest;
+    var m = try Machine.init(t.allocator);
+    defer m.deinit();
+    selfLoop(&m);
+    hook = .{ .busy = 1 };
+    defer hook = .{};
+    // The host refuses the first compile (-2): the block keeps its countdown
+    // and is compiled on a later pass, instead of being marked never.
+    try t.expectEqual(@as(u32, mach.EV_BUDGET), m.run(100_000));
+    try t.expectEqual(@as(u64, 1), jitStats(&m).busies);
+    const blk = for (m.cpu.priv.blocks[kwemu.blockSet(0x10000)..][0..2]) |*x| {
+        if (x.pc == 0x10000) break x;
+    } else return error.TestUnexpectedResult;
+    try t.expect(blk.jx.st >= jc.compiled);
 }
 
 test "a64 jit: a compiled self-loop polls *irq_pending at its back edge" {

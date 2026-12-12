@@ -144,10 +144,10 @@ test("nudges: detached prompts still reach 4 GiB", () => {
 		assert.equal(Math.log2(s / (64 << 20)) % 1, 0);
 	}
 });
+
 test("compile: a refusal while the engine has not collected is busy (-2), not a failure", () => {
 	const jit = new JitHost({ memory: () => new WebAssembly.Memory({ initial: 1 }), memory64: () => false, retainedLimit: 0 });
 	assert.equal(jit.compile(0, 0, 1), -2, "kwemu keeps the block and retries it");
 	assert.equal(jit.stats.failed, 0);
 	assert.equal(jit.stats.refused, 1);
 });
-
