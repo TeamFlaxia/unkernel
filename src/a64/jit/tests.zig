@@ -590,7 +590,7 @@ test "a64 jit: a block decoded again after a nursery reset goes on counting" {
     try t.expectEqual(@as(u32, 1000 - 5 * (chain_adds + 1)), blk.jx.st);
 }
 
-test "a64 jit: a host's compile cost raises the threshold of new blocks, one step at most" {
+test "a64 jit: a host's compile cost moves the threshold of new blocks, at most two steps" {
     if (!jc.enabled) return error.SkipZigTest;
     var m = try Machine.init(t.allocator);
     defer m.deinit();
@@ -603,25 +603,32 @@ test "a64 jit: a host's compile cost raises the threshold of new blocks, one ste
     // A host that compiles at the threshold.
     st.caps = caps & ~jc.cap_eager;
     st.threshold = base;
-    jc.costShift(st, 0); // old hosts, the test host: nothing
+    jc.costShift(st, 0); // old hosts, the first compiles: nothing
     try t.expectEqual(base, st.threshold);
+    // Slow: two steps up, 2^19.
     jc.costShift(st, 2);
-    try t.expectEqual(base << 1, st.threshold);
+    try t.expectEqual(base << 2, st.threshold);
+    try t.expectEqual(@as(u32, 1 << 19), st.threshold);
     jc.costShift(st, 9); // bounded by max_cost_shift
     try t.expectEqual(base << jc.max_cost_shift, st.threshold);
-    jc.costShift(st, 1); // the built-in one again
-    try t.expectEqual(base, st.threshold);
+    // Fast again (the host's hysteresis): one step back down.
+    jc.costShift(st, 1);
+    try t.expectEqual(base << 1, st.threshold);
+    // 0 (the first compiles after a reset) keeps the level.
+    jc.costShift(st, 0);
+    try t.expectEqual(base << 1, st.threshold);
     jc.costShift(st, -1); // a failure says nothing
-    try t.expectEqual(base, st.threshold);
+    try t.expectEqual(base << 1, st.threshold);
     // A block decoded now counts down from the threshold in force.
     jc.costShift(st, 2);
-    try t.expectEqual(base << 1, jc.newBlock(m.cpu).st);
+    try t.expectEqual(base << 2, jc.newBlock(m.cpu).st);
     st.caps = caps & ~jc.cap_available; // no JIT: never
     st.threshold = jc.never;
     jc.costShift(st, 2);
     try t.expectEqual(jc.never, st.threshold);
     st.caps = caps;
     st.threshold = 1;
+    st.cost_shift = 0;
 }
 
 /// Four blocks on four pages in a loop, each a module of its own (regions of
