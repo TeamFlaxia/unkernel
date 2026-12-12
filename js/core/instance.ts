@@ -60,8 +60,9 @@ export interface CreateKernelOptions {
 	/**
 	 * Resume a snapshot (KernelInstance.snapshot()) instead of booting: the
 	 * same kernel build; initrd, cmdline and memoryMiB are ignored. In
-	 * worker mode the memory is copied to the worker (see
-	 * WorkerOption.transferRestore). `disks` must be the snapshot's disks,
+	 * worker mode the memory is copied to the worker, or transferred when
+	 * WorkerOption.transferRestore or restoreOnce says the snapshot is used
+	 * once. `disks` must be the snapshot's disks,
 	 * unchanged since it was taken (same identity and write generation); otherwise createKernel
 	 * rejects, naming the disk, and the caller can boot normally instead.
 	 * The devices must be the snapshot's too: display, sound, soundIn, camera, vsock, shm
@@ -440,12 +441,25 @@ export interface WorkerOption {
 	shared?: boolean;
 	/**
 	 * Worker mode with `restore`: hand the snapshot's memory buffer to the
-	 * worker instead of copying it (about 150 ms per 512 MiB), for a
-	 * snapshot that is used once; its `memory` is detached then (one of
-	 * 2 GiB or more is shared with the worker instead, and the caller's view
-	 * of it is replaced by an empty one). Default false.
+	 * worker instead of copying it (about 120-170 ms per 512 MiB; Node 24,
+	 * 2026-11-15), for a snapshot that is used once; its `memory` is
+	 * detached then (one of 2 GiB or more is shared with the worker instead,
+	 * and the caller's view of it is replaced by an empty one). Default
+	 * false: the memory is copied, and the caller's snapshot stays usable.
+	 * See also restoreOnce, which says the same of the snapshot rather than
+	 * of the crossing.
 	 */
 	transferRestore?: boolean;
+	/**
+	 * Worker mode with `restore`: the caller will not restore this snapshot
+	 * again (it decoded it for this boot, say), so its memory can be handed
+	 * to the worker rather than copied as transferRestore does, without a
+	 * second option. A plain buffer is detached; one of 2 GiB or more
+	 * (shared) leaves the caller's view empty. Default false: the memory is
+	 * copied, and the caller's snapshot stays usable (the default, so that a
+	 * snapshot cannot be lost to a transfer the caller did not ask for).
+	 */
+	restoreOnce?: boolean;
 }
 
 export interface InstanceStats extends KernelStats {
@@ -1197,9 +1211,9 @@ export async function createKernelOn(platform: Platform, opts: CreateKernelOptio
 	if (typeof WebAssembly !== "object" || typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function")
 		throw new BootError("support", "This engine has no JSPI (WebAssembly.Suspending / WebAssembly.promising), which the kernel needs");
 	const restoring = opts.restore;
-	// transferRestore hands a snapshot's memory to one restore: detached, or left empty when shared.
+	// transferRestore and restoreOnce hand a snapshot's memory to one restore: detached, or left empty when shared.
 	if (restoring && !restoring.memory.byteLength && !restoring.memory.buffer.byteLength)
-		throw new BootError("boot", "snapshot: its memory is empty (transferRestore gave it to an earlier restore)");
+		throw new BootError("boot", "snapshot: its memory is empty (transferRestore or restoreOnce gave it to an earlier restore)");
 	if (restoring) {
 		// A snapshot of an SMP machine boots the SMP kernel with its CPUs, unless told otherwise.
 		if (opts.cpus === undefined) opts = { ...opts, cpus: restoring.cpus ?? 1 };

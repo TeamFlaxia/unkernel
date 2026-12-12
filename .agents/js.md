@@ -669,10 +669,11 @@ parts that are easy to get wrong.
   worker restores as inline (disk and device checks there). The memory is
   copied with `slice()` and transferred (about 120-170 ms for 512 MiB on
   Node 24; a structured clone took about 340 ms, 2026-11-15), or with
-  `transferRestore: true` (WorkerOption) the caller's buffer is handed
+  `transferRestore: true` (WorkerOption), or `restoreOnce: true` for a
+  snapshot used once, the caller's buffer is handed
   over and detached, for a snapshot read for one boot (the CLI's
   `--restore`, the page); a shared memory (2 GiB or more) is posted as it
-  is, and with `transferRestore` the caller's view is replaced by an empty
+  is, and with either the caller's view is replaced by an empty
   one; a second restore of such a snapshot is refused (`snapshot: its
   memory is empty`). The worker drops its reference once the kernel's
   memory holds the snapshot, so a restored tab keeps one copy, not two
