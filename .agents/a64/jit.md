@@ -264,6 +264,19 @@ address in `l_mem`, and the second uses it as a memarg offset. Sharing
 needs two accesses of the immediate forms on the same base; it is
 in `acc`.
 
+**ADD and the access after it** (`foldVA`, emit.zig). When an `add_i`
+(ADD/SUB immediate, SP and W forms) writes the register that the next op, a
+load or store of the immediate forms (`vaOff`), uses as its base, the sum is
+formed once: the destination keeps it (architectural state, written back at
+a hand-back) and `l_va` takes it plus the access's offset, so the access
+skips its own reload and add. Nothing runs between the two ops, so nothing
+clobbers `l_va`; the access still checks its TLB entry and hands back before
+it executes (the interpreter then re-runs only the access, with the
+destination already written). Register offsets, pre/post indices and an
+access whose base is not the ADD's destination are untouched. An access
+that opens a fused window builds its own address (one above): the fold is
+skipped there.
+
 ## Generic ops in compiled code (emit.zig, `generic`)
 
 Compiled code calls `opexec.jitGeneric(x, cpu, raw, pc)` with
