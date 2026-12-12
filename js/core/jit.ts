@@ -57,7 +57,10 @@
 // RAM a quiet page reached the refusal limit with 64 and 256 MiB nudges and
 // collected at once with 512 MiB. So while nudges see no collection for
 // NUDGE_PATIENCE_MS, each one is twice as large (up to NUDGE_MAX; an
-// allocation that fails halves it).
+// allocation that fails halves it). The size starts over when a collection
+// is seen, and where nudges are not detached it is capped at
+// NUDGE_MAX_UNDETACHED, because SpiderMonkey raises its next threshold by
+// 1.5 times the nudge.
 //
 // SpiderMonkey (Firefox) counts the allocation too, against a threshold of
 // 1.5 times the malloc memory it kept at its last collection, which
@@ -167,6 +170,8 @@ export interface JitHostOptions {
 	retainedNudge?: number;
 	/** Uncollected freed modules at which compiles are refused (default RETAINED_LIMIT; Infinity: never). */
 	retainedLimit?: number;
+	/** Milliseconds without a collection before the prompt size doubles (default NUDGE_PATIENCE_MS; tests use 0). */
+	nudgePatienceMs?: number;
 	/**
 	 * A secondary CPU's host (cpu.ts): copy the counters here after every
 	 * compile and free (JIT_MIRROR_WORDS, on a SharedArrayBuffer), where
@@ -310,6 +315,8 @@ const RETAINED_LIMIT = 2048;
 const NUDGE_BYTES = 64 << 20;
 /** Largest prompt (the size doubles while prompts do not lead to a collection). */
 const NUDGE_MAX = 2 ** 32;
+/** Largest prompt where nudges are not detached (SpiderMonkey): its collection raises the next threshold by 1.5x the nudge, so growth must stay small. */
+const NUDGE_MAX_UNDETACHED = 512 << 20;
 /** Prompts without a collection for this long double the prompt size. */
 const NUDGE_PATIENCE_MS = 250;
 /** Whether prompts are detached at once: not in SpiderMonkey (Firefox), whose collection would keep them (header comment). */
@@ -339,6 +346,7 @@ export class JitHost {
 	#nudgeAt: number;
 	#limit: number;
 	#nudgeBytes = NUDGE_BYTES;
+	#nudgePatienceMs: number;
 	#detachNudges = detachNudges();
 	/** When, and at which `collected` count, the prompt size was last reconsidered. */
 	#nudgeCheckAt = 0;
@@ -370,6 +378,7 @@ export class JitHost {
 		if (tracked) this.#fin = new FinalizationRegistry(() => this.#collected());
 		this.#nudgeAt = opts.retainedNudge ?? RETAINED_NUDGE;
 		this.#limit = opts.retainedLimit ?? RETAINED_LIMIT;
+		this.#nudgePatienceMs = opts.nudgePatienceMs ?? NUDGE_PATIENCE_MS;
 		this.#publish();
 	}
 
@@ -565,10 +574,15 @@ export class JitHost {
 		// size only after a while, never within one burst of compiles.
 		const now = performance.now();
 		if (this.stats.collected !== this.#nudgeCheckCollected) {
+			// The prompt that led here did its job: start the size over. Without
+			// this the size only ever grew, so later collections needed ever
+			// larger prompts (and on SpiderMonkey each one raised its threshold).
 			this.#nudgeCheckCollected = this.stats.collected;
 			this.#nudgeCheckAt = now;
-		} else if (now - this.#nudgeCheckAt >= NUDGE_PATIENCE_MS) {
-			if (this.#nudgeCheckAt > 0 && this.#nudgeBytes < NUDGE_MAX) this.#nudgeBytes *= 2;
+			this.#nudgeBytes = NUDGE_BYTES;
+		} else if (now - this.#nudgeCheckAt >= this.#nudgePatienceMs) {
+			const max = this.#detachNudges ? NUDGE_MAX : NUDGE_MAX_UNDETACHED;
+			if (this.#nudgeCheckAt > 0 && this.#nudgeBytes < max) this.#nudgeBytes = Math.min(max, this.#nudgeBytes * 2);
 			this.#nudgeCheckAt = now;
 		}
 		try {
