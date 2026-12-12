@@ -221,8 +221,8 @@ pub fn kind(comptime h: ops.H, gen: Gen, opt: Opt) !void {
             T.cpu.priv.a64.excl_val2 != Rf.cpu.priv.a64.excl_val2) bad = true;
         // What was decoded and compiled.
         const arena = T.cpu.opArena(ops.Op);
-        for (&T.cpu.priv.blocks) |*b| {
-            if (b.pc == std.math.maxInt(u64)) continue;
+        for (&T.cpu.priv.blocks.cold) |*b| {
+            if (T.cpu.priv.blocks.pcOf(b) == std.math.maxInt(u64)) continue;
             const o = arena[b.op..][0..b.n];
             var u: usize = 0;
             while (u < o.len and jit.supported(o[u])) u += 1;
@@ -243,8 +243,8 @@ pub fn kind(comptime h: ops.H, gen: Gen, opt: Opt) !void {
             for (0..32) |k| if (T.regs.v[k] != Rf.regs.v[k]) std.debug.print("  v{d}: 0x{x:0>32} vs 0x{x:0>32}\n", .{ k, T.regs.v[k], Rf.regs.v[k] });
             if (T.regs.tpidr_el0 != Rf.regs.tpidr_el0 or T.regs.fpsr != Rf.regs.fpsr or T.regs.fpcr != Rf.regs.fpcr) std.debug.print("  tpidr/fpsr/fpcr differ\n", .{});
             std.debug.print("  monitor: resv 0x{x} val 0x{x} size {d} val2 0x{x} vs 0x{x} 0x{x} {d} 0x{x}\n", .{
-                th.resv,                    th.resv_val, T.cpu.priv.a64.excl_size, T.cpu.priv.a64.excl_val2,
-                rh.resv,                    rh.resv_val, Rf.cpu.priv.a64.excl_size, Rf.cpu.priv.a64.excl_val2,
+                th.resv, th.resv_val, T.cpu.priv.a64.excl_size,  T.cpu.priv.a64.excl_val2,
+                rh.resv, rh.resv_val, Rf.cpu.priv.a64.excl_size, Rf.cpu.priv.a64.excl_val2,
             });
             std.debug.print("  program:", .{});
             for (prog[0..i]) |w| std.debug.print(" {x:0>8}", .{w});
