@@ -62,8 +62,20 @@ const DLog = extern struct { n: u64, e: [dlog_len]u16 };
 /// `flushRange` unlinks, `flushAll` empties every chain). Zeroed memory is
 /// the empty map.
 const WRmap = extern struct { head: [dtlb_n]u16, next: [dtlb_n]u16 };
-/// Unit tests check the reverse map and the write-TLB invariant after every
-/// change of marks (`rmapCheck`).
+/// A reverse map from host page to the valid exec-TLB entries that map it,
+/// so that `unmarkPage` (a page's marked chunks must be revalidated),
+/// `staleMarks` and `icInvalidate` visit that page's entries instead of all
+/// 2 * tlb_n. Chains of exec-TLB slots by host page: `head[b]` is 1 + the
+/// first slot of bucket b (b = host page number modulo tlb_n), `next[i]` 1 +
+/// the slot after slot i in its chain; 0 ends a chain. Invariant: the chain
+/// of bucket b holds exactly the valid exec-TLB entries whose host page is in
+/// b, each once (`translate` unlinks the way it replaces and the entry it
+/// shifts, `flushRange` unlinks, `flushAll` empties every chain). Zeroed
+/// memory is the empty map.
+const XRmap = extern struct { head: [tlb_n]u16, next: [2 * tlb_n]u16 };
+/// Unit tests check the reverse maps and the write-TLB invariant after
+/// every change of marks (`rmapCheck`) and the exec-TLB chain invariant
+/// after every fill or invalidation (`xmapCheck`).
 const rmap_check = @import("builtin").is_test;
 const invalid_tag = std.math.maxInt(u64);
 /// Write-TLB tag flag: the page holds decoded code, so stores must take the
@@ -142,10 +154,10 @@ const nblocks = 2 * nsets;
 /// make room (their code is dropped).
 const nops = 448 * 1024 - dtlb_extra_ops;
 /// Ops given up for the data TLBs beyond 1024 entries each, the fill log and
-/// the write-TLB reverse map (544.5 KiB), in steps of 1024 ops: 35K, so that
-/// KW_CPU_SIZE stays. The nursery shrinks by as much.
+/// the write- and exec-TLB reverse maps (546 KiB), in steps of 1024 ops: 35K,
+/// so that KW_CPU_SIZE stays. The nursery shrinks by as much.
 const dtlb_extra_ops = blk: {
-    const extra: usize = 2 * (dtlb_n - 1024) * @sizeOf(Tlb) + @sizeOf(DLog) + @sizeOf(WRmap);
+    const extra: usize = 2 * (dtlb_n - 1024) * @sizeOf(Tlb) + @sizeOf(DLog) + @sizeOf(WRmap) + @sizeOf(XRmap);
     break :blk (extra + 16 * 1024 - 1) / (16 * 1024) * 1024;
 };
 /// The tenured ring's size in ops (the nursery has the rest, 285K): it holds
@@ -354,6 +366,7 @@ const Priv = extern struct {
     tlb_w: [dtlb_n]Tlb,
     dlog: DLog,
     wrmap: WRmap,
+    xrmap: XRmap,
     tlb_x: [2 * tlb_n]XTlb,
     marks: [nmarks]Mark,
     blocks: [nblocks]Block,
@@ -430,7 +443,12 @@ pub const Cpu = extern struct {
             x[i].tag = invalid_tag;
             x[i].gen = 0;
         }
-        if (rmap_check) self.rmapCheck();
+        const xh: [*]volatile u16 = &self.priv.xrmap.head;
+        for (0..tlb_n) |i| xh[i] = 0;
+        if (rmap_check) {
+            self.rmapCheck();
+            self.xmapCheck();
+        }
     }
 
     pub fn flushRange(self: *Cpu, start: u64, end: u64) void {
@@ -447,15 +465,19 @@ pub const Cpu = extern struct {
                 self.rmapUnlink(d);
                 self.priv.tlb_w[d].tag = invalid_tag;
             }
-            for (self.priv.tlb_x[2 * i ..][0..2]) |*x| {
+            for (self.priv.tlb_x[2 * i ..][0..2], 0..) |*x, way| {
                 if (x.tag == vpn) {
+                    self.xmapUnlink(2 * i + way);
                     x.tag = invalid_tag;
                     x.gen = 0;
                 }
             }
             if (vpn == last) break;
         }
-        if (rmap_check) self.rmapCheck();
+        if (rmap_check) {
+            self.rmapCheck();
+            self.xmapCheck();
+        }
     }
 
     /// Retire every exec-TLB generation: each block is revalidated (same
@@ -485,8 +507,11 @@ pub const Cpu = extern struct {
         }
         if (self.hostPageOf(va)) |page| {
             if (self.isMarked(page)) {
-                for (&self.priv.tlb_x) |*e| {
-                    if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) e.gen = self.newGen();
+                const r = &self.priv.xrmap;
+                var p = r.head[xmapBucket(page)];
+                while (p != 0) : (p = r.next[p - 1]) {
+                    const e = &self.priv.tlb_x[p - 1];
+                    if (e.gen != 0 and e.tag != invalid_tag and xHostPage(e.*) == page) e.gen = self.newGen();
                 }
             }
         }
@@ -600,9 +625,20 @@ pub const Cpu = extern struct {
                 self.logFill(d | 0x8000);
             },
             .exec => {
-                const x = self.priv.tlb_x[2 * i ..][0..2];
-                if (x[0].tag != invalid_tag) x[1] = x[0];
+                const a = 2 * i;
+                const x = self.priv.tlb_x[a..][0..2];
+                if (x[0].tag != invalid_tag) {
+                    // Way 0 moves to way 1 and way 1's mapping (if any) is
+                    // evicted: keep the chains in step. (Way 0 empty leaves
+                    // way 1 where it is.)
+                    self.xmapUnlink(a);
+                    if (x[1].tag != invalid_tag) self.xmapUnlink(a + 1);
+                    x[1] = x[0];
+                    self.xmapLink(a + 1, xHostPage(x[1]));
+                }
                 x[0] = .{ .tag = vpn, .add = add, .gen = self.newGen() };
+                self.xmapLink(a, host);
+                if (rmap_check) self.xmapCheck();
             },
         }
         return host;
@@ -731,6 +767,74 @@ pub const Cpu = extern struct {
         }
     }
 
+    // ---- exec-TLB reverse map (`XRmap`) ---------------------------------------
+
+    inline fn xmapBucket(page: u64) usize {
+        return @intCast((page >> page_shift) & (tlb_n - 1));
+    }
+
+    /// Host page of exec-TLB entry `e` (the tag holds the vpn, not code_flag).
+    inline fn xHostPage(e: XTlb) u64 {
+        return (e.tag << page_shift) +% e.add;
+    }
+
+    /// Slot `i` was just filled with a mapping of host `page`'s page.
+    inline fn xmapLink(self: *Cpu, i: usize, page: u64) void {
+        const r = &self.priv.xrmap;
+        const b = xmapBucket(page);
+        r.next[i] = r.head[b];
+        r.head[b] = @intCast(i + 1);
+    }
+
+    /// Take valid slot `i` out of its chain (before it is replaced or
+    /// invalidated).
+    fn xmapUnlink(self: *Cpu, i: usize) void {
+        const r = &self.priv.xrmap;
+        var p: *u16 = &r.head[xmapBucket(xHostPage(self.priv.tlb_x[i]))];
+        while (p.* != 0) : (p = &r.next[p.* - 1]) {
+            if (p.* - 1 == i) {
+                p.* = r.next[i];
+                return;
+            }
+        }
+        unreachable; // a valid entry is in the chain of its bucket
+    }
+
+    /// Tests: the reverse map holds exactly the valid exec-TLB entries, each
+    /// in the chain of its bucket once, and each host page's chain walk finds
+    /// the same entries as a full scan of the exec TLB.
+    pub fn xmapCheck(self: *Cpu) void {
+        const r = &self.priv.xrmap;
+        var seen = [_]bool{false} ** (2 * tlb_n);
+        for (0..tlb_n) |b| {
+            var p = r.head[b];
+            while (p != 0) : (p = r.next[p - 1]) {
+                const i = p - 1;
+                if (seen[i]) @panic("xmap: slot in two chains or a cycle");
+                seen[i] = true;
+                const e = self.priv.tlb_x[i];
+                if (e.gen == 0 or e.tag == invalid_tag) @panic("xmap: invalid entry in a chain");
+                if (xmapBucket(xHostPage(e)) != b) @panic("xmap: entry in the wrong chain");
+            }
+        }
+        for (self.priv.tlb_x, 0..) |e, i| {
+            if (e.gen == 0 or e.tag == invalid_tag) continue;
+            if (!seen[i]) @panic("xmap: valid entry in no chain");
+            const page = xHostPage(e);
+            var chained: usize = 0;
+            var p = r.head[xmapBucket(page)];
+            while (p != 0) : (p = r.next[p - 1]) {
+                const q = self.priv.tlb_x[p - 1];
+                if (q.gen != 0 and q.tag != invalid_tag and xHostPage(q) == page) chained += 1;
+            }
+            var scanned: usize = 0;
+            for (self.priv.tlb_x) |q| {
+                if (q.gen != 0 and q.tag != invalid_tag and xHostPage(q) == page) scanned += 1;
+            }
+            if (chained != scanned) @panic("xmap: page chain does not match the exec TLB");
+        }
+    }
+
     // ---- decoded-code tracking ------------------------------------------------
 
     /// The ways of the mark set of `host_page`.
@@ -799,8 +903,11 @@ pub const Cpu = extern struct {
     /// Retire the exec-TLB generations of every mapping of host `page`: its
     /// blocks are revalidated (same raw words) before they run again.
     fn unmarkPage(self: *Cpu, page: u64) void {
-        for (&self.priv.tlb_x) |*e| {
-            if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) {
+        const r = &self.priv.xrmap;
+        var p = r.head[xmapBucket(page)];
+        while (p != 0) : (p = r.next[p - 1]) {
+            const e = &self.priv.tlb_x[p - 1];
+            if (e.gen != 0 and e.tag != invalid_tag and xHostPage(e.*) == page) {
                 gx(self, Gx.cs_retired, 1);
                 e.gen = self.newGen();
             }
@@ -848,8 +955,11 @@ pub const Cpu = extern struct {
     /// epoch covers those: a64/tier.md, Coherence).
     noinline fn staleMarks(self: *Cpu, m: *Mark, page: u64) void {
         gx(self, Gx.miss_checks, 1);
-        for (&self.priv.tlb_x) |*e| {
-            if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) {
+        const r = &self.priv.xrmap;
+        var p = r.head[xmapBucket(page)];
+        while (p != 0) : (p = r.next[p - 1]) {
+            const e = &self.priv.tlb_x[p - 1];
+            if (e.gen != 0 and e.tag != invalid_tag and xHostPage(e.*) == page) {
                 m.key &= ~miss_bits;
                 return;
             }
