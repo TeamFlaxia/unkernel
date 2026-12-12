@@ -32,10 +32,10 @@
 //!       0 = installed, -1 = failed (the slot is left as it was), -2 = busy
 //!       (the host cannot compile now, e.g. its engine has not collected
 //!       yet; the block keeps its countdown and is retried when hot again),
-//!       > 0 = installed, and the host's compiles cost so much that the
-//!       compile threshold should be the built-in one times 2^(result - 1),
-//!       at most 2^`max_cost_shift` (`costShift`; 1 = the built-in one
-//!       again). flags
+//!       > 0 = installed, and the compile threshold of blocks decoded from
+//!       now on should be the built-in one times 2^result, at most
+//!       2^`max_cost_shift` (`costShift`; 1: its compiles are normal again,
+//!       2: they are slow). flags
 //!       bit 0 (`compile_warm`): f(x, 0, irqp, jl) returns 0 at once, so the
 //!       host may call it to make a lazy engine compile f inside the call.
 //!   kw_host_jit_free(slot: u32)
@@ -116,10 +116,14 @@ pub const cap_simd: u32 = 32;
 pub const cap_fma: u32 = 64;
 
 /// The most a host's compile cost may raise the compile threshold, as a
-/// shift (`costShift`): with a host that compiles 4x slower than an i7-10700K
-/// in Node 24 (about 45 us per KiB of module), 2^18 beat 2^17 by 7% on
-/// test/app-bench.mjs and 2^19 was worse again (2026-12-01).
-pub const max_cost_shift = 1;
+/// shift (`costShift`): one step (2^18) while its compiles are normal, two
+/// (2^19) while they are slow. A host that compiles synchronously inside the
+/// import call, as SpiderMonkey does, pays for the whole module there and can
+/// need 2^19. With a host that compiles 4x slower than an i7-10700K in Node
+/// 24 (about 45 us per KiB of module), 2^18 beat 2^17 by 7% on
+/// test/app-bench.mjs and 2^19 was worse again; on the i7 itself 2^17 and
+/// 2^18 tie (2026-12-01), so the second step only matters for slow hosts.
+pub const max_cost_shift = 2;
 /// The engine's tail calls (`return_call`) are cheap (V8, SpiderMonkey; not
 /// JavaScriptCore, 3-7.5 ns per hop): v2 member transfers tail-call the
 /// target member; without it they call it and return its result, with a
@@ -199,6 +203,9 @@ pub const State = if (enabled) extern struct {
     caps: u32,
     /// `st` of a new block: the compile threshold (`never`: JIT unavailable).
     threshold: u32,
+    /// Steps `threshold` is shifted above `options.jit_threshold`, 0 ..
+    /// `max_cost_shift`: the level `costShift` last set (or `askHost` reset).
+    cost_shift: u8,
     /// *irq_pending stand-in when cpu->irq_pending is NULL.
     zero: u32,
     /// Written by the stubs (their distinct side effect).
@@ -339,6 +346,7 @@ fn askHost(st: *State) void {
         1
     else
         std.math.clamp(options.jit_threshold, 1, ref_bit - 1);
+    st.cost_shift = 0;
     // Compiled code finds pool entry i's table index as slot_base +
     // slot_off[i] (the linker places the stubs in no particular order).
     var lo: u32 = std.math.maxInt(u32);
@@ -354,14 +362,17 @@ fn askHost(st: *State) void {
     st.chain = fits and st.caps & cap_available != 0 and st.caps & cap_chain != 0 and st.caps & cap_tail != 0 and st.caps & cap_table != 0;
 }
 
-/// kw_host_jit_compile's result r > 0: the host's compiles are costly, the
-/// threshold of blocks decoded from now on is the built-in one times
-/// 2^(r - 1), bounded by `max_cost_shift` (an eager host, or none, keeps
-/// its own). 0 (old hosts, the test host) changes nothing.
+/// kw_host_jit_compile's result r: the host's compiles are costly. r = 1:
+/// they are normal again, one step (2^18); r = 2: they are slow, two steps
+/// (2^19, `max_cost_shift`). A lower r lowers the level back (1 after 2:
+/// 2^18). 0 or less (the first compiles, old hosts, a failure, busy) is no
+/// opinion and keeps the level. The threshold of blocks decoded from now on
+/// is the built-in one times 2^level; an eager host, or none, keeps its own.
 pub fn costShift(st: *State, r: i32) void {
     if (r <= 0 or st.caps & cap_available == 0 or st.caps & cap_eager != 0) return;
-    const sh: u5 = @intCast(@min(r - 1, max_cost_shift));
-    st.threshold = std.math.clamp(options.jit_threshold <<| sh, 1, ref_bit - 1);
+    const level: u5 = @intCast(@min(r, max_cost_shift));
+    st.cost_shift = level;
+    st.threshold = std.math.clamp(options.jit_threshold <<| level, 1, ref_bit - 1);
 }
 
 /// kw_host_reset: the host that compiled the slots is gone. Forget every
