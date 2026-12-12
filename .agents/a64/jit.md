@@ -408,8 +408,8 @@ compiling CPU has LSE enabled.
   and max a CAS loop. All seq_cst, so every acquire/release variant is
   covered and interpreter and compiled code on different CPUs mix safely.
   V8 accepts atomics on a non-shared memory (the wasm64 unit tests of an
-  atomics build); host addresses are naturally aligned. DC ZVA stays eight
-  plain stores.
+  atomics build); host addresses are naturally aligned. DC ZVA is one
+  `memory.fill` (plain stores, as the interpreter's) over the checked line.
 
 ## AdvSIMD and crypto (`vec.zig`)
 

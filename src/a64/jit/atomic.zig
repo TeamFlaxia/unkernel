@@ -22,8 +22,8 @@
 //!                                    and `run` checks the code epoch)
 //!   DC ZVA                           zero the aligned 64 bytes (branch.zig
 //!                                    dcZva: one write-TLB check over the
-//!                                    block, plain 8-byte stores, as the
-//!                                    interpreter's c.store also on SMP)
+//!                                    block, then one memory.fill, as the
+//!                                    interpreter's plain c.store, also on SMP)
 //!
 //! Pairs (LDXP/STXP, LDAXP/STLXP) and CASP stay interpreter calls: no
 //! workload measured runs them (a64/performance.md, Measuring).
@@ -322,12 +322,12 @@ pub fn emit(e: *Emit, a: A, at: At) void {
             e.tlbCheck(at.k, at.pc, jc.tlb_w_off, zva);
             if (e.mem32) e.op(W.i64_ext_u);
             e.set(l_host);
-            var off: u64 = 0;
-            while (off < zva) : (off += 8) {
-                host(e);
-                e.k64(0);
-                e.mem(W.i64_store, 3, off);
-            }
+            // One memory.fill over the checked line: plain byte stores, as
+            // the interpreter's c.store, also on SMP.
+            host(e);
+            e.k32(0);
+            if (e.mem32) e.k32(@intCast(zva)) else e.k64(zva);
+            e.ops(&.{ 0xfc, 0x0b, 0x00 }); // memory.fill, memory 0
         },
         .ldar => {
             address(e, a, at, false);
