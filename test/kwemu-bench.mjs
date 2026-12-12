@@ -97,6 +97,10 @@ async function runWasm(elf, args, { module = baseModule, jitOpts = null, ref = f
   new Uint8Array(mem.buffer, ptr, total).set(image);
   new Uint8Array(mem.buffer, ptr + image.length, argBytes.length).set(argBytes);
   const status = ex.kwh_run(BigInt(image.length), BigInt(argBytes.length), ref ? 5 : 1);
+  if (jit?.stats.errors.length) {
+    err += jit.stats.errors.map((e) => `jit host: ${e}\n`).join("");
+    return { status: -1, out, err };
+  }
   if (showStats) console.error(err);
   if (jit?.stats.compiles) err += `\njit: ${jit.stats.compiles} compiled, ${(jit.stats.bytes / 1024).toFixed(0)} KiB, ${(Number(jit.stats.compileNs) / 1e6).toFixed(0)} ms`;
   return { status, out, err };

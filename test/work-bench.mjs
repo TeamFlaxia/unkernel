@@ -176,6 +176,8 @@ function report(result, detail) {
 	// JIT warmup and prep), medians over the boots of each bundle and CPU count.
 	const bootSamples = bundles.map(() => new Map());
 	for (const boot of result.boots) {
+		// Older JSON files (before boot time was recorded) have no bootMs.
+		if (typeof boot.bootMs !== "number") continue;
 		const key = multi ? boot.cpus ?? cpusList[0] : "boot";
 		const m = bootSamples[boot.bundle];
 		m.set(key, [...(m.get(key) ?? []), boot.bootMs]);
