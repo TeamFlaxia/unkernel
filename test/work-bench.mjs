@@ -9,13 +9,14 @@
 // median first run and the median later run in ms, with the difference to
 // the first bundle, and writes every sample to a JSON file.
 //
-//   node test/work-bench.mjs [--rounds N] [--runs N] [--cpus N] [--stats] [--rows A,B]
+//   node test/work-bench.mjs [--rounds N] [--runs N] [--cpus N[,N...]] [--stats] [--rows A,B]
 //     [--disk FILE] [--out FILE] [--raw] [--detail] [--list] [--from FILE.json] [NAME=]BUNDLE.wasm[,VAR=VALUE...] ...
 //
 // VAR=VALUE after a bundle sets test/work-bench.sh's variables for that
 // variant (ASLR=2, PERL_N=2, ...), so one bundle can be listed twice. --rows
 // takes row names or groups (perl, py, cc, sh, node; --list prints them).
-// --cpus 2 boots the SMP kernel of each bundle. The disk (default the work
+// --cpus 2 boots the SMP kernel of each bundle; --cpus 1,2,4 sweeps the counts
+// and the report adds a speedup column relative to the smallest. The disk (default the work
 // disk, WORK_DISK in the environment or jit2-scratch/disks/debian-work.img;
 // see test/work-bench-setup.sh) is opened as a snapshot, with no network,
 // so runs share it and fetch nothing. --stats (a stats bundle, one CPU)
@@ -54,7 +55,9 @@ async function main() {
 	const argv = process.argv.slice(2);
 	const opt = (f, d) => (argv.includes(f) ? argv.splice(argv.indexOf(f), 2)[1] : d);
 	const flag = (f) => argv.includes(f) && !!argv.splice(argv.indexOf(f), 1);
-	const rounds = Number(opt("--rounds", 3)), runs = Number(opt("--runs", 3)), cpus = Number(opt("--cpus", 1));
+	const rounds = Number(opt("--rounds", 3)), runs = Number(opt("--runs", 3));
+	const cpusList = String(opt("--cpus", "1")).split(",").map(Number).filter((n) => Number.isFinite(n) && n > 0);
+	if (!cpusList.length) cpusList.push(1);
 	const stats = flag("--stats"), raw = flag("--raw"), detail = flag("--detail");
 	const from = opt("--from");
 	if (from) return report(JSON.parse(readFileSync(from, "utf8")), detail);
@@ -97,18 +100,21 @@ async function main() {
 		const s = [...a].sort((x, y) => x - y);
 		return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 	};
-	const result = { date: new Date().toISOString(), host: process.env.HOSTNAME, cpus, rounds, runs, stats, disk, rows,
+	const result = { date: new Date().toISOString(), host: process.env.HOSTNAME, cpus: cpusList.length > 1 ? cpusList : cpusList[0], rounds, runs, stats, disk, rows,
 		bundles: bundles.map((b) => ({ name: b.name, file: b.file, env: b.env })), boots: [] };
 	const save = () => writeFileSync(out, JSON.stringify(result, null, raw ? 0 : 1) + "\n");
 	for (let r = 0; r < rounds; r++) {
 		for (let k = 0; k < bundles.length; k++) {
 			const i = (k + r) % bundles.length, b = bundles[i];
 			for (const part of parts.filter((p) => p.rows.length)) {
-				const t0 = performance.now();
-				const res = await boot({ bundle: b.file, env: b.env, disk: part.disk, mem: part.mem, rows: part.rows, runs, cpus, stats, raw, gen, root });
-				result.boots.push({ bundle: i, round: r + 1, disk: part.disk, bootMs: res.bootMs, prep: res.prep, runs: res.runs });
-				save();
-				console.error(`round ${r + 1}/${rounds} ${b.name}${part.disk === disk ? "" : ` (${path.basename(part.disk)})`}: ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+				for (const cpus of cpusList) {
+					const t0 = performance.now();
+					const res = await boot({ bundle: b.file, env: b.env, disk: part.disk, mem: part.mem, rows: part.rows, runs, cpus, stats, raw, gen, root });
+					result.boots.push({ bundle: i, round: r + 1, disk: part.disk, cpus, bootMs: res.bootMs, prep: res.prep, runs: res.runs });
+					save();
+					const tag = `${part.disk === disk ? "" : ` (${path.basename(part.disk)})`}${cpusList.length > 1 ? ` ${cpus} CPU` : ""}`;
+					console.error(`round ${r + 1}/${rounds} ${b.name}${tag}: ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+				}
 			}
 		}
 	}
@@ -126,24 +132,33 @@ function report(result, detail) {
 	};
 	// samples[bundle][row] = per boot: ms; "row first" is run 1, "row later" the median of the others.
 	const { bundles, rows, cpus, rounds, runs, stats } = result;
+	const cpusList = Array.isArray(cpus) ? cpus : [cpus ?? 1];
+	const multi = cpusList.length > 1;
 	const samples = bundles.map(() => new Map());
 	const counters = bundles.map(() => new Map());
 	const tableRows = [];
+	// Per bundle, `${row} first|later` -> Map(cpus -> ms): the --cpus sweep table.
+	const cpuSamples = bundles.map(() => new Map());
 	for (const boot of result.boots) {
+		const cp = boot.cpus ?? cpusList[0];
 		for (const row of rows) {
 			const of = boot.runs.filter((x) => x.row === row);
 			if (!of.length) continue;
-			const add = (name, ms, c) => {
+			const add = (kind, ms, c) => {
+				const name = multi ? `${row} ${kind} @${cp} CPU` : `${row} ${kind}`;
 				if (!tableRows.includes(name)) tableRows.push(name);
 				const m = samples[boot.bundle];
 				m.set(name, [...(m.get(name) ?? []), ms]);
 				if (c) counters[boot.bundle].set(name, [...(counters[boot.bundle].get(name) ?? []), c]);
+				const key = `${row} ${kind}`, cs = cpuSamples[boot.bundle];
+				if (!cs.has(key)) cs.set(key, new Map());
+				cs.get(key).set(cp, [...(cs.get(key).get(cp) ?? []), ms]);
 			};
-			add(`${row} first`, of[0].ms, of[0].c);
-			if (of.length > 1) add(`${row} later`, median(of.slice(1).map((x) => x.ms)), of.at(-1).c);
+			add("first", of[0].ms, of[0].c);
+			if (of.length > 1) add("later", median(of.slice(1).map((x) => x.ms)), of.at(-1).c);
 		}
 	}
-	console.log(`${result.date.slice(0, 10)}, ${cpus} CPU${cpus > 1 ? "s" : ""}, ${rounds} boots per bundle, ${runs} runs per row; guest ms, medians (min-max)`);
+	console.log(`${result.date.slice(0, 10)}, ${cpusList.join(",")} CPU${cpusList.length > 1 || cpusList[0] > 1 ? "s" : ""}, ${rounds} boots per bundle, ${runs} runs per row; guest ms, medians (min-max)`);
 	console.log(`| row | ${bundles.map((b) => b.name).join(" | ")} |`);
 	console.log(`| --- | ${bundles.map(() => "---:").join(" | ")} |`);
 	for (const row of tableRows) {
@@ -156,6 +171,48 @@ function report(result, detail) {
 			return `${m.toFixed(0)} (${Math.min(...a)}-${Math.max(...a)})${d}`;
 		});
 		console.log(`| ${row} | ${cells.join(" | ")} |`);
+	}
+	// The boot itself (wall ms in the child: disk snapshot restore, kernel start,
+	// JIT warmup and prep), medians over the boots of each bundle and CPU count.
+	const bootSamples = bundles.map(() => new Map());
+	for (const boot of result.boots) {
+		const key = multi ? boot.cpus ?? cpusList[0] : "boot";
+		const m = bootSamples[boot.bundle];
+		m.set(key, [...(m.get(key) ?? []), boot.bootMs]);
+	}
+	const bootCols = multi ? cpusList : ["boot"];
+	console.log(`\nBoot to prep done (ms, medians (min-max) over ${rounds} boots${multi ? " per CPU count" : ""}); includes disk snapshot restore and JIT warmup`);
+	console.log(`| bundle | ${bootCols.map((c) => (multi ? `${c} CPU` : "bootMs")).join(" | ")} |`);
+	console.log(`| --- | ${bootCols.map(() => "---:").join(" | ")} |`);
+	bundles.forEach((b, i) => {
+		const cells = bootCols.map((key) => {
+			const a = bootSamples[i].get(key);
+			return a?.length ? `${median(a).toFixed(0)} (${Math.min(...a)}-${Math.max(...a)})` : "-";
+		});
+		console.log(`| ${b.name} | ${cells.join(" | ")} |`);
+	});
+	if (multi) {
+		// Per row and bundle: guest ms at each CPU count, and the speedup of the
+		// largest count over the smallest (a row that does not scale reads ~1x).
+		const lo = Math.min(...cpusList), hi = Math.max(...cpusList);
+		console.log(`\nCPU sweep (guest ms, medians): speedup of ${hi} CPU over ${lo} CPU`);
+		console.log(`| row | bundle | ${cpusList.map((c) => `${c} CPU`).join(" | ")} | speedup |`);
+		console.log(`| --- | --- | ${cpusList.map(() => "---:").join(" | ")} | ---: |`);
+		const keys = [...new Set(tableRows.map((r) => r.replace(/( @\d+ CPU)?$/, "")))];
+		for (const key of keys) {
+			bundles.forEach((b, i) => {
+				const per = cpuSamples[i].get(key);
+				if (!per) return;
+				const med = (c) => (per.get(c)?.length ? median(per.get(c)) : NaN);
+				const cells = cpusList.map((c) => {
+					const m = med(c);
+					return Number.isNaN(m) ? "-" : m.toFixed(0);
+				});
+				const a = med(lo), z = med(hi);
+				const speed = !Number.isNaN(a) && !Number.isNaN(z) && z > 0 ? `${(a / z).toFixed(2)}x` : "-";
+				console.log(`| ${key} | ${b.name} | ${cells.join(" | ")} | ${speed} |`);
+			});
+		}
 	}
 	if (stats) {
 		// Counters of the first run and of the last later run, medians over boots.
