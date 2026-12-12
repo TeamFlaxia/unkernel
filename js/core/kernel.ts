@@ -418,14 +418,18 @@ export class Kernel {
 	/** The module imports a shared memory (a kernel linked with --shared-memory). */
 	sharedMemory = false;
 	/**
-	 * Views of the kernel's memory: it never grows (initial == maximum), so
-	 * one of each serves every call until boot replaces the memory. A new
-	 * DataView per clock read cost about 150 ns (cpu.ts).
+	 * Views of the kernel's memory, made once and remade when the buffer (or,
+	 * for a shared memory, its size) changes: a new DataView per clock read
+	 * cost about 150 ns (cpu.ts). u8()/dv() refresh them on use, so a caller
+	 * that replaces this.memory need not call in.
 	 */
 	#u8!: Uint8Array;
 	#dv!: DataView;
 	/** #u8 as i32 words, for Atomics on a shared memory (undefined otherwise). */
 	#i32: Int32Array | undefined;
+	/** The buffer, and its size, that the views above were made from. */
+	#buf: ArrayBufferLike | undefined;
+	#bufLen = 0;
 	wasi!: WasiHost;
 	exports: WebAssembly.Exports | undefined;
 	/** Address of wasm_host_irqs, once instantiated. */
@@ -606,6 +610,7 @@ export class Kernel {
 	 */
 	setIrqBits(bits: number): void {
 		if (this.irqAddr === undefined) return;
+		this.#views();
 		if (this.sharedMemory) Atomics.or(this.#i32!, this.irqAddr >> 2, bits);
 		else {
 			const dv = this.#dv;
@@ -616,6 +621,7 @@ export class Kernel {
 	/** Clear `bits` in wasm_host_irqs, as setIrqBits() sets them. */
 	clearIrqBits(bits: number): void {
 		if (this.irqAddr === undefined) return;
+		this.#views();
 		if (this.sharedMemory) Atomics.and(this.#i32!, this.irqAddr >> 2, ~bits);
 		else {
 			const dv = this.#dv;
@@ -630,6 +636,7 @@ export class Kernel {
 	 */
 	watchIrqWord(done: () => void, timeoutMs: number): void {
 		if (!this.secondaries.length || this.irqAddr === undefined) return;
+		this.#views();
 		const r = Atomics.waitAsync(this.#i32!, this.irqAddr >> 2, 0, timeoutMs);
 		if (r.async) void r.value.then(done);
 		else if (r.value === "not-equal") queueMicrotask(done);
@@ -882,16 +889,25 @@ export class Kernel {
 	}
 
 	u8(): Uint8Array {
+		this.#views();
 		return this.#u8;
 	}
 
 	dv(): DataView {
+		this.#views();
 		return this.#dv;
 	}
 
-	/** (Re)make the cached views: after boot sizes the memory, and whenever it is replaced. */
+	/**
+	 * Make the views over this.memory, or remake them when its buffer (or,
+	 * with a shared memory that can grow, its size) changed: old views keep
+	 * their length, and a replaced buffer need not be detached.
+	 */
 	#views(): void {
 		const b = this.memory.buffer;
+		if (b === this.#buf && b.byteLength === this.#bufLen) return;
+		this.#buf = b;
+		this.#bufLen = b.byteLength;
 		this.#u8 = new Uint8Array(b);
 		this.#dv = new DataView(b);
 		this.#i32 = this.sharedMemory ? new Int32Array(b) : undefined;
