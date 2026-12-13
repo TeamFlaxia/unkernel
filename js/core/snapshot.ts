@@ -261,6 +261,22 @@ export function snapshotCpuMismatch(saved: KernelSnapshot, cpus: number): string
 const diskName = (i: number) => `wd${String.fromCharCode(97 + i)}`;
 
 /**
+ * Whether two disk identities are the same image. A distro image's identity
+ * ends in a hash of its first 64 KiB, or the caller's SHA-256 in its place
+ * (DistroDisk, which skips the hash then): when one side has the SHA-256,
+ * the two are compared by the fields before that hash, and the stamp
+ * decides (stampMismatch). Without one, the hash is compared as before.
+ */
+function sameIdentity(a: string, b: string): boolean {
+	if (a === b) return true;
+	const isDistro = (s: string) => s.startsWith("distro ");
+	const sha = (s: string) => / sha256=[0-9a-f]{64}$/.test(s);
+	if (!isDistro(a) || !isDistro(b) || (!sha(a) && !sha(b))) return false;
+	const fields = (s: string) => s.replace(/ (?:head=[0-9a-f]{14}|sha256=[0-9a-f]{64})$/, "");
+	return fields(a) === fields(b);
+}
+
+/**
  * Why `disks` cannot resume `saved` (a snapshot's disks), or null if they
  * can: the same number of disks, each with the same identity, write
  * generation and stamp. A disk that changed after the snapshot would not match the
@@ -278,7 +294,7 @@ export function snapshotDiskMismatch(saved: DiskSnapshotState[], disks: BlockDev
 		} catch (e) {
 			return `disk ${diskName(i)}: ${(e as Error).message}`;
 		}
-		if (now.identity !== s.identity)
+		if (!sameIdentity(now.identity, s.identity))
 			return `disk ${diskName(i)} (${now.name}) is not the disk of the snapshot (${s.name})`;
 		if (now.gen !== s.gen)
 			return `disk ${diskName(i)} (${now.name}) was written after the snapshot (generation ${now.gen}, the snapshot has ${s.gen})`;

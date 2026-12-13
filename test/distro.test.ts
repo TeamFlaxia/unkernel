@@ -494,7 +494,18 @@ test("openDistroDisk({ sha256 }): the hash is the snapshot's stamp, so the same 
 	const saved = await openDistroDisk(a, { sha256: sha(a) });
 	const state = [saved.snapshotState()];
 	assert.equal(state[0]!.stamp, `sha256=${sha(a)}`);
+	assert.match(saved.info.identity, new RegExp(`sha256=${sha(a)}$`), "the SHA-256 is the identity");
+	assert.ok(!saved.info.identity.includes("head="), "the first 64 KiB are not hashed when a SHA-256 is given");
 	const disks = [await openDistroDisk(b, { sha256: sha(b) }), await openDistroDisk(b), await openDistroDisk(c, { sha256: sha(c) })];
+	assert.match(disks[1]!.info.identity, /head=[0-9a-f]{14}$/, "without a SHA-256 the first 64 KiB are hashed");
+	// The same image with a byte changed after the superblock and header
+	// (still in the first 64 KiB) keeps the identity the SHA-256 gives it.
+	img[1024 + 48] = 0;
+	img[5000] = 1;
+	const d = path.join(tmp, "sha-d.erofs");
+	writeFileSync(d, img);
+	disks.push(await openDistroDisk(d, { sha256: sha(a) }));
+	assert.equal(disks[3]!.info.identity, saved.info.identity);
 	try {
 		assert.equal(snapshotDiskMismatch(state, [disks[0]!]), null);
 		assert.match(snapshotDiskMismatch(state, [disks[1]!]) ?? "", /the snapshot knows this image by its SHA-256 \(\w{64}\): give that as the distro's sha256/);
