@@ -233,7 +233,9 @@ export async function loadBytes(src: BytesSource, opts: LoadOptions = {}): Promi
 
 /**
  * Compile a kernel from any KernelSource. URLs and Responses are compiled
- * while they download (WebAssembly.compileStreaming) when the engine has it.
+ * while they download (WebAssembly.compileStreaming) when the engine has
+ * it; a stream the engine refuses to compile is downloaded and compiled
+ * from its bytes instead.
  */
 export async function loadKernelModule(src: KernelSource, opts: LoadOptions = {}): Promise<WebAssembly.Module> {
 	if (src instanceof WebAssembly.Module) return src;
@@ -267,10 +269,14 @@ export async function loadKernelModule(src: KernelSource, opts: LoadOptions = {}
 	};
 	if (isBufferSource(src)) return compile(toU8(src));
 	let r: Response;
+	/** Fetch the URL again for the bytes, when the stream cannot be compiled. */
+	let refetch: (() => Promise<Response>) | undefined;
 	if (isLocation(src)) {
 		const local = opts.readFile?.(src);
 		if (local) return compile(await local, String(src));
-		r = await fetchOk(src, opts.signal);
+		const target = src;
+		refetch = () => fetchOk(target, opts.signal);
+		r = await refetch();
 	} else {
 		r = src;
 	}
@@ -286,6 +292,12 @@ export async function loadKernelModule(src: KernelSource, opts: LoadOptions = {}
 		const re = readError();
 		if (re !== undefined)
 			throw new BootError("download", `Fetching ${url} failed: ${(re as Error)?.message ?? (e as Error).message}`, { cause: re ?? e });
+		// The engine would not compile the stream (a MIME type or another
+		// header, or a body that does not decompress): download the bytes
+		// and compile those, as without streaming. A CompileError is the
+		// module itself, which another pass cannot fix.
+		if (refetch && !(e instanceof WebAssembly.CompileError))
+			return compile(await readResponse(await refetch(), url, { ...opts, what: "kernel" }), url);
 		throw new BootError("compile", `Compiling the kernel failed: ${(e as Error).message}`, { cause: e });
 	}
 }
