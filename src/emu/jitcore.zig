@@ -704,10 +704,10 @@ pub const Jx = struct {
     pub const next_by = 26;
     pub const n_nx = 7;
     /// Lazy state (A64: NZCV) materialised by compiled code, by where
-    /// (`Emit.site`): an exit to `run` or a hand-back, a self-loop's or
-    /// member's own back edge, a branch to another member, right after a
-    /// producer whose result reaches the member's end, before a call of the
-    /// interpreter (and MRS NZCV).
+    /// (`Emit.site`): an exit to `run`, a hand-back or a region epilogue, a
+    /// self-loop's or member's own back edge, a cross-function member
+    /// transfer, right after a single block's last producer, before a call
+    /// of the interpreter (and MRS NZCV).
     pub const sync_site = next_by + 4 * n_nx;
     pub const n_sites = 5;
     /// Pool entries freed (modules given back to the host), by `Why`.
@@ -1101,16 +1101,20 @@ fn addMember(rg: *Region, i: u32) void {
 ///   indirect(last) bool         statistics: an indirect-jump terminator
 ///   poll(e)                     push an i32, nonzero: stop at this block
 ///                               or member start (interrupt pending, ...)
-///   sync(e)                     before every branch that leaves the
-///                               current straight-line code (an exit, a
-///                               member transfer, a back edge): make
-///                               ISA state that lives in emit-time
-///                               knowledge (lazy flags) architectural in
-///                               its locals, on that path only
+///   sync(e)                     before every branch that leaves compiled
+///                               code or returns to a loop head: make ISA
+///                               state that lives in emit-time knowledge
+///                               (lazy flags) architectural in its locals,
+///                               on that path only. A same-function member
+///                               transfer uses `transfer` when provided.
 ///   syncHead(e) (optional)      instead of sync before a branch back to the
 ///                               start of the block or member being emitted
 ///                               (a loop head): may skip state that is dead
 ///                               there
+///   transfer(e) (optional)      instead of sync before a same-function
+///                               region member transfer: may carry lazy state
+///   checkedEntry(e) (optional)  before a member's checked entry: establish
+///                               the incoming state its stop paths must sync
 pub fn Jit(comptime I: type) type {
     return struct {
         const Op = I.Op;
@@ -1438,7 +1442,7 @@ pub fn Jit(comptime I: type) type {
                 e.k64(2 * @as(u64, if (e.v2) rg.pos[t] else t));
                 e.set(l_next);
                 e.site = 2;
-                I.sync(e);
+                if (@hasDecl(I, "transfer")) I.transfer(e) else I.sync(e);
                 e.op(W.br);
                 e.uleb(e.nest - rg.top);
             }
@@ -2667,6 +2671,7 @@ pub fn Jit(comptime I: type) type {
         /// Member m's checked entry (see above): checks, charge, then fall through
         /// into m; or return to `run` with pc = m's start.
         fn checkedEntry(e: *Emit, rg: *Region, m: usize) void {
+            if (@hasDecl(I, "checkedEntry")) I.checkedEntry(e);
             const b = rg.block(m);
             const at = cold_off + @as(u64, rg.idx[m]) * @sizeOf(Block);
             const bit = @as(u64, 1) << @intCast(if (e.v2) rg.pos[m] else m);

@@ -348,6 +348,22 @@ pub fn sync(e: *Emit) void {
     branch.sync(e);
 }
 
+/// A same-function region transfer keeps ALU's lazy operands and descriptor;
+/// every other family has the same contract as at an exit.
+pub fn transfer(e: *Emit) void {
+    vec.sync(e);
+    if (e.x.stale) reload(e);
+    alu.transfer(e);
+    bits.sync(e);
+    mem.sync(e);
+    branch.sync(e);
+}
+
+/// The core is emitting a member's checked entry, before beginMember.
+pub fn checkedEntry(e: *Emit) void {
+    alu.checkedEntry(e);
+}
+
 /// `sync` before a branch back to the start of the block or member being
 /// emitted (a self-loop's back edge; jitcore.zig): alu.zig skips NZCV when
 /// the block writes it before anything reads it or can leave.
@@ -435,7 +451,10 @@ pub fn epilogue(e: *Emit, use: Use) void {
         if (use.vwrite & (@as(u32, 1) << @intCast(n)) != 0) cm.storeV(e, @intCast(n));
     }
     if (use.tpidr_write) store(e, W.i64_store, 3, O.tpidr_slot, cm.local(O.tpidr_slot));
-    if (use.flags_write) store(e, W.i64_store32, 2, O.nzcv_slot, cm.l_nzcv);
+    if (use.flags_write) {
+        if (e.rg != null) alu.epilogue(e);
+        store(e, W.i64_store32, 2, O.nzcv_slot, cm.l_nzcv);
+    }
 }
 
 pub const selfLoop = branch.selfLoop;

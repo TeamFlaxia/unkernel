@@ -27,9 +27,9 @@
 //!  - b_f emits nothing, bl_f and bl set x30, blr sets x30 after reading
 //!    its target (BLR X30 jumps to the old x30).
 //! Conditions come from alu.zig's NZCV model, only through `alu.cond(e,
-//! mask)` (a64/jit.md, NZCV); every exit path syncs it first
-//! (`e.exit`, `e.backEdge`, `e.toMember` do; the select path calls
-//! `jit.sync` itself).
+//! mask)` (a64/jit.md, NZCV). Actual exits sync it first; a region terminator
+//! defers that until memberTail has excluded a member transfer, which carries
+//! the lazy state instead.
 //!
 //! The region hooks below (`selfLoop`, `targets`, `memberTail`, `indirect`)
 //! only describe where a block may continue.
@@ -114,6 +114,16 @@ fn taken(e: *Emit, o: Op) void {
     }
 }
 
+/// Set a terminator's pc and result. A region defers syncing until memberTail
+/// knows whether control transfers to another member or really leaves.
+fn terminate(e: *Emit, pc: u64) void {
+    if (e.rg == null) return e.exit(pc, jc.code_done);
+    e.k64(pc);
+    e.set(cm.l_npc);
+    e.k64(jc.code_done);
+    e.set(cm.l_code);
+}
+
 pub fn emit(e: *Emit, o: Op, at: At) void {
     switch (o.h) {
         .bcond_x, .cbz_x, .tbz_x => {
@@ -131,9 +141,9 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
                 e.open(W.@"if", W.void_t);
                 e.backEdge(at.b);
                 e.close();
-                e.exit(at.b.end_pc, jc.code_done);
+                terminate(e, at.b.end_pc);
             } else {
-                jit.sync(e);
+                if (e.rg == null) jit.sync(e);
                 e.k64(o.imm);
                 e.k64(at.b.end_pc);
                 taken(e, o);
@@ -153,10 +163,10 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
                 e.k64(at.b.end_pc);
                 cm.set(e, 30);
             }
-            if (at.self_loop) e.backEdge(at.b) else e.exit(o.imm, jc.code_done);
+            if (at.self_loop) e.backEdge(at.b) else terminate(e, o.imm);
         },
         .br, .blr => {
-            jit.sync(e);
+            if (e.rg == null) jit.sync(e);
             // The target first: BLR X30 jumps to the old x30.
             cm.get(e, o.b);
             e.set(cm.l_npc);
@@ -223,15 +233,26 @@ pub fn clusterEdges(o: Op, b: *const Block) Edges {
 /// After member b's terminator `last` (which set l_npc): continue at the
 /// members it may reach (an indirect one compares with every member).
 pub fn memberTail(e: *Emit, rg: *Region, b: *const Block, last: Op) void {
+    var may_leave = true;
     switch (last.h) {
-        .b, .bl, .goto => if (rg.memberAt(last.imm)) |t| e.toMember(rg, t),
+        .b, .bl, .goto => if (rg.memberAt(last.imm)) |t| {
+            e.toMember(rg, t);
+            may_leave = false;
+        },
         .bcond, .cbz, .tbz => {
+            may_leave = false;
             for ([_]u64{ last.imm, b.end_pc }) |pt| {
-                if (rg.memberAt(pt)) |t| e.targetIf(rg, t);
+                if (rg.memberAt(pt)) |t| e.targetIf(rg, t) else may_leave = true;
             }
         },
         .br, .blr => for (0..rg.n) |t| e.targetIf(rg, t),
         else => {},
+    }
+    // The terminator only set l_npc/l_code in a region. Sync on the fallback
+    // that returns to `run`, not on paths that transferred lazy state.
+    if (may_leave) {
+        e.site = 0;
+        jit.sync(e);
     }
 }
 

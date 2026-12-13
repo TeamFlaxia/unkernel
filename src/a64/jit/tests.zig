@@ -497,6 +497,36 @@ test "a64 jit: two blocks on two pages that branch to each other form a region" 
     };
 }
 
+test "a64 jit: lazy NZCV crosses member transfers and checked-entry stops" {
+    const producers = [_]u32{
+        0xab01_001f, // adds xzr, x0, x1
+        0xeb01_001f, // subs xzr, x0, x1
+        0xea01_001f, // ands xzr, x0, x1
+        0xba41_0004, // ccmp x0, x1, #0, mi
+    };
+    const budgets = [_]u64{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1000, 1001 };
+    for (producers) |producer| for (budgets) |budget| {
+        var ms: [2]Machine = .{ try Machine.init(t.allocator), try Machine.init(t.allocator) };
+        defer for (&ms) |*m| m.deinit();
+        for (&ms) |*m| {
+            m.code(0x10000, &.{ movz_x0_1, movz_x1_5, producer, b(0x1000c, 0x20000) });
+            m.code(0x20000, &.{
+                0xd53b_4202, // mrs x2, nzcv: the carried word, before any flag write here
+                0x9a81_4003, // csel x3, x0, x1, mi: the same state as a condition
+                b(0x20008, 0x10000),
+            });
+            m.regs.nzcv = c.N; // CCMP's first condition holds
+            if (jc.enabled) m.cpu.priv.jit.grow_threshold = 1;
+        }
+        const kt = ms[0].run(budget);
+        const kr = ms[1].runRef(budget);
+        try t.expectEqual(kr, kt);
+        try t.expectEqual(ms[1].cpu.icount, ms[0].cpu.icount);
+        try t.expect(std.mem.eql(u8, std.mem.asBytes(&ms[0].regs), std.mem.asBytes(&ms[1].regs)));
+        if (jc.enabled and budget >= 1000) try t.expect(jitStats(&ms[0]).exit_grows >= 1);
+    };
+}
+
 test "a64 jit: a flush asked for during a compile looks the block up again" {
     if (!jc.enabled) return error.SkipZigTest;
     var m = try Machine.init(t.allocator);
