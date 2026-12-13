@@ -435,9 +435,14 @@ fn dpImm(inst: u32, pc: u64) Decoded {
             const imms: u32 = bits(inst, 15, 10);
             if (opc == 3 or sf != n) return generic(inst, pc, false);
             if (!sf and (immr >= 32 or imms >= 32)) return generic(inst, pc, false);
-            _ = c.decodeBitMasks(@intFromBool(n), @intCast(imms), @intCast(immr), false, if (sf) 64 else 32) orelse return generic(inst, pc, false);
-            if (rd == 31) return nop();
             const ds: u32 = if (sf) 64 else 32;
+            // The DecodeBitMasks(immediate = false) UNDEFINED rules, without
+            // the mask work: combined <= 1 (len < 1), then esize > datasize.
+            const combined: u7 = (@as(u7, @intFromBool(n)) << 6) | @as(u7, ~@as(u6, @intCast(imms)));
+            if (combined <= 1) return generic(inst, pc, false);
+            const len: u3 = 6 - @clz(combined);
+            if (@as(u32, 1) << len > ds) return generic(inst, pc, false);
+            if (rd == 31) return nop();
             const s1: u8 = @intCast(63 - imms);
             var s2: u8 = s1;
             var s3: u8 = 0;

@@ -683,7 +683,7 @@ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu, 
 
 /// SDIV at 32 (sf = false) or 64 bits: towards zero, 0 for a zero divisor,
 /// MIN / -1 = MIN (dp_reg.sdiv).
-fn sdiv(sf: bool, a: u64, b: u64) u64 {
+inline fn sdiv(sf: bool, a: u64, b: u64) u64 {
     return @import("dp_reg.zig").sdiv(sf, a, b);
 }
 
