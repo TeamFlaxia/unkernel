@@ -11,10 +11,11 @@
 // caller's own), refuses writes, and gives it a content identity for
 // machine snapshots: the file system type, size, superblock UUID and label,
 // and a hash of the first 64 KiB (superblock and the metadata after it),
-// read once at open. The underlying disk's stamp (a file's size and mtime,
-// an HTTP image's URL, size and ETag) is checked too, so a snapshot is
-// refused on restore with another image, or the same file rebuilt. A
-// caller that knows the image's SHA-256 (distros.json; a spec's `sha256`)
+// read once at open, or the caller's SHA-256 in its place when it gives one
+// (the 64 KiB are then not hashed). The underlying disk's stamp (a file's
+// size and mtime, an HTTP image's URL, size and ETag) is checked too, so a
+// snapshot is refused on restore with another image, or the same file
+// rebuilt. A caller that knows the image's SHA-256 (distros.json; a spec's `sha256`)
 // gives it instead of that stamp, so the snapshot restores with the same
 // image from another place (a file in Node, a URL on another host). The
 // hash is the caller's word, as an ETag is the server's; an HTTP image is
@@ -158,7 +159,8 @@ export class DistroDisk implements BlockDevice {
 	/**
 	 * Wrap `inner` (a DistroDisk is returned as it is). `name` is for
 	 * messages (default: what its snapshot state says); `sha256`, the
-	 * image's SHA-256 in hex, replaces the underlying disk's stamp.
+	 * image's SHA-256 in hex, replaces the underlying disk's stamp and the
+	 * identity's hash of the first 64 KiB, which is then not computed.
 	 */
 	static async open(inner: BlockDevice, { name, log, sha256 }: { name?: string; log?: (msg: string) => void; sha256?: string } = {}): Promise<DistroDisk> {
 		if (inner instanceof DistroDisk) return inner;
@@ -171,7 +173,8 @@ export class DistroDisk implements BlockDevice {
 		if (sha256 !== undefined && !/^[0-9a-f]{64}$/.test(sha256)) throw new Error(`${name}: sha256 must be 64 lowercase hex digits`);
 		if (fs.label !== "kwroot")
 			(log ?? ((m: string) => console.warn(m)))(`[host] distro: ${name} is labelled "${fs.label}", not "kwroot": the base initramfs will not find it`);
-		const identity = `distro ${fs.fs} size=${inner.size} uuid=${fs.uuid} label=${fs.label} head=${hash53(head)}`;
+		const identity = `distro ${fs.fs} size=${inner.size} uuid=${fs.uuid} label=${fs.label} `
+			+ (sha256 ? `sha256=${sha256}` : `head=${hash53(head)}`);
 		const h = readDistroHeader(head, inner.size);
 		const hint = h ? { distro: h.distro, image: h.image, prefetch: h.prefetch } : {};
 		return new DistroDisk(inner, { name, ...fs, size: inner.size, identity, ...(sha256 ? { sha256 } : {}), ...hint });
