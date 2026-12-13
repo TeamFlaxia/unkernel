@@ -52,7 +52,7 @@ import type { FromWorker, ToWorker, WorkerBootSpec, WorkerEndpoint, WorkerExit, 
 const STOP_GRACE_MS = 12000;
 const SPEC_HINT = 'pass a spec instead: { kind: "file", path } on Node, { kind: "data", template: "bundled" } or { kind: "http", url } in browsers';
 const NET_HINT = 'pass a spec instead: { kind: "net", backend: { kind: "direct" } } on Node, or { kind: "net", backend: { kind: "wisp", servers } }';
-const STATS_INTERVAL_MS = 500;
+const STATS_INTERVAL_MS = 1000;
 /** Packets for the guest whose connection a snapshot's commit can tell (more on the way than this fails it). */
 const VSOCK_SENT_RING = 8192;
 
@@ -190,7 +190,7 @@ export interface WorkerKernelOptions {
 /**
  * A kernel running in a worker: the surface of KernelInstance, proxied over
  * messages. There is no low-level `kernel` object (it lives in the worker).
- * stats() returns the latest snapshot the worker sent (every 500 ms while
+ * stats() returns the latest snapshot the worker sent (every second while
  * running, and a final one at exit) with uptimeMs brought up to date. The
  * display, evdev and sound work as inline, with the differences that a
  * thread boundary makes (worker-devices.ts): frame() returns the latest
@@ -1174,7 +1174,7 @@ export class WorkerKernel implements KernelHandle {
 	}
 
 	/**
-	 * The disks' state as of the latest snapshot (every 500 ms, and final at
+	 * The disks' state as of the latest snapshot (every second, and final at
 	 * exit): flags, flush count, and for a CowDisk its overlay, store and
 	 * counters. Indexed as the `disks` option; see skippedDisks for the
 	 * optional ones left out.
