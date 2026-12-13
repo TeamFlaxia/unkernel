@@ -183,9 +183,9 @@ pub fn sync(e: *Emit) void {
 
 /// b's terminator `last` branches to b's own start (the block keeps a module
 /// of its own and becomes a wasm loop when compiled whole).
-pub fn selfLoop(last: Op, b: *const Block) bool {
+pub fn selfLoop(last: Op, pc: u64) bool {
     return switch (last.h) {
-        .bcond, .cbz, .tbz, .b, .bl, .goto => last.imm == b.pc,
+        .bcond, .cbz, .tbz, .b, .bl, .goto => last.imm == pc,
         else => false,
     };
 }
@@ -685,8 +685,8 @@ const guest_loop: Loop = .{ .p0 = &(.{ movz(3, 3), encCbz(true, false, 9, 0x1000
 fn guestAt(m: *Machine, pc: u64) bool {
     if (!jc.enabled) return false;
     const st = &m.cpu.priv.jit;
-    for (&m.cpu.priv.blocks, 0..) |*b, i| {
-        if (b.pc != pc or b.jx.st < jc.compiled) continue;
+    for (&m.cpu.priv.blocks.cold, 0..) |*b, i| {
+        if (m.cpu.priv.blocks.pcOf(b) != pc or b.jx.st < jc.compiled) continue;
         const home = b.jx.st & 0xffff;
         for (st.owner, st.members, 0..) |o, ms, s| {
             if (o == 0 or s == home) continue;

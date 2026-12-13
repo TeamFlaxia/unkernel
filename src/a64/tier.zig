@@ -53,7 +53,7 @@ pub const Blocks = struct {
         const at = cpu.opIndex(b.op);
         const o = arena[at..][0..b.ninsn];
         const raw: [*]const u32 = @ptrCast(arena + at + b.n);
-        var pc = b.pc;
+        var pc = cpu.priv.blocks.pcOf(b);
         for (o, 0..) |op, k| {
             if (Cpu.hostRead(u32, page + (pc & page_mask)) != raw[k]) return false;
             pc = ops.nextPc(op, pc);
@@ -119,8 +119,6 @@ pub const Blocks = struct {
         cpu.priv.ops_used += n + (ninsn + 3) / 4;
         ar(cpu, Ar.dec_slots, n + (ninsn + 3) / 4);
         b.* = .{
-            .pc = pc,
-            .tgen = 0,
             .host = host,
             .end_pc = cur,
             .op = start,
@@ -133,7 +131,7 @@ pub const Blocks = struct {
 
 /// pc of the op `k` instructions into block `b`.
 pub fn pcAt(cpu: *Cpu, b: *const Block, k: usize) u64 {
-    var pc = b.pc;
+    var pc = cpu.priv.blocks.pcOf(b);
     for (cpu.opArena(Op)[cpu.opIndex(b.op)..][0..k]) |o| pc = ops.nextPc(o, pc);
     return pc;
 }
@@ -315,7 +313,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
                 .next => left -= 1,
                 .jump => {
                     left -= 1;
-                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .reference, b.pc);
+                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .reference, cpu.priv.blocks.pcOf(b));
                 },
                 .trap => {
                     if (h.trap == .counter) {
@@ -375,7 +373,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
                         left += blk.ninsn - (code - jc.code_side + 1);
                     }
                     left_region = true;
-                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, blk.pc);
+                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, cpu.priv.blocks.pcOf(blk));
                     _ = epochCheck(cpu);
                     continue;
                 }
@@ -396,7 +394,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
         }
         x[ops.zr] = 0; // XZR while the ops run (compiled code left pc there)
         // Self-loop passes that fit `cap` run inside runOps.
-        const r = opexec.runOps(o, x, cpu, blk.end_pc, blk.pc, blk.ninsn, cap);
+        const r = opexec.runOps(o, x, cpu, blk.end_pc, cpu.priv.blocks.pcOf(blk), blk.ninsn, cap);
         const passes = cap - r.left;
         left -= passes;
         if (jc.enabled and passes != 0) jc.loopDone(blk, passes);
@@ -407,7 +405,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
                 const k = (@intFromPtr(r.op) - @intFromPtr(first)) / @sizeOf(Op);
                 left += blk.ninsn - (k + 1);
             }
-            if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .decoded, blk.pc);
+            if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .decoded, cpu.priv.blocks.pcOf(blk));
             _ = epochCheck(cpu);
             continue;
         }
@@ -437,7 +435,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
                 regs.pc = pcAt(cpu, blk, k + 1);
             },
         }
-        if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .decoded, blk.pc);
+        if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .decoded, cpu.priv.blocks.pcOf(blk));
         _ = epochCheck(cpu);
     }
 }
@@ -522,7 +520,7 @@ inline fn axReason(cpu: *Cpu, r: usize) void {
 pub fn axLost(cpu: *Cpu, b: *const Block, reset: bool) void {
     if (!kwemu.stats_on or !jc.enabled) return;
     const s = b.jx.st;
-    if (b.pc == std.math.maxInt(u64) or s == jc.never or s >= jc.compiled) return;
+    if (cpu.priv.blocks.pcOf(b) == std.math.maxInt(u64) or s == jc.never or s >= jc.compiled) return;
     ax(cpu, if (reset) Ax.lost_reset else Ax.lost_drop, cpu.priv.jit.threshold -| s);
     ax(cpu, if (reset) Ax.blocks_lost_reset else Ax.blocks_lost_drop, 1);
 }
@@ -616,8 +614,8 @@ pub fn fpForm(raw: u32) usize {
 pub fn axReset(cpu: *Cpu) void {
     if (!kwemu.stats_on) return;
     ar(cpu, Ar.nursery_resets, 1);
-    for (&cpu.priv.blocks) |*b| {
-        if (b.pc == std.math.maxInt(u64) or b.op == kwemu.op_gone) continue;
+    for (&cpu.priv.blocks.cold) |*b| {
+        if (cpu.priv.blocks.pcOf(b) == std.math.maxInt(u64) or b.op == kwemu.op_gone) continue;
         const n = @as(u64, b.n) + (@as(u64, b.ninsn) + 3) / 4;
         if (b.op < cpu.priv.nursery) {
             ar(cpu, Ar.live_blocks, 1);
@@ -642,9 +640,9 @@ pub fn axTenEvict(cpu: *Cpu, b: *const Block) void {
 /// at host.
 pub fn axDecode(cpu: *Cpu, b: *const Block, pc: u64, host: u64) void {
     if (!kwemu.stats_on) return;
-    const i: usize = if (b.pc == std.math.maxInt(u64))
+    const i: usize = if (cpu.priv.blocks.pcOf(b) == std.math.maxInt(u64))
         Ar.dec_empty
-    else if (b.pc != pc)
+    else if (cpu.priv.blocks.pcOf(b) != pc)
         Ar.dec_evict
     else if (b.host != host)
         Ar.dec_host
@@ -653,7 +651,7 @@ pub fn axDecode(cpu: *Cpu, b: *const Block, pc: u64, host: u64) void {
     else
         Ar.dec_changed;
     ar(cpu, i, 1);
-    if (jc.enabled and b.pc == pc and b.host == host and b.jx.st != jc.never and b.jx.st < jc.compiled)
+    if (jc.enabled and cpu.priv.blocks.pcOf(b) == pc and b.host == host and b.jx.st != jc.never and b.jx.st < jc.compiled)
         ar(cpu, Ar.heat_kept, cpu.priv.jit.threshold -| b.jx.st);
 }
 
