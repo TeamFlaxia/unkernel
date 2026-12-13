@@ -95,9 +95,9 @@ function toWorkerDisks(specs: DiskSpec[], platform: Platform): [DiskSpec[], Arra
  * A snapshot as it crosses to the worker: its memory in a buffer to
  * transfer. Copied (slice, then transferred: about 120-170 ms for 512 MiB,
  * where a structured clone took about 340 ms; Node 24, 2026-11-15), unless
- * `transfer`, which hands over the caller's buffer (it is detached then).
- * A shared memory (newSnapshotMemory) is posted as it is, never copied or
- * detached.
+ * `transfer`, which hands over the caller's buffer (it is detached then);
+ * WorkerOption.restoreOnce asks for that too. A shared memory
+ * (newSnapshotMemory) is posted as it is, never copied or detached.
  */
 function toWorkerRestore(s: KernelSnapshot | undefined, transfer: boolean): [KernelSnapshot | undefined, ArrayBuffer[]] {
 	if (!s) return [undefined, []];
@@ -1240,7 +1240,7 @@ export class WorkerKernel implements KernelHandle {
  * on 2026-11-14 (.agents/js.md, Worker mode), compiling here started the
  * kernel about 20 ms sooner on Node.
  */
-export async function createKernelInWorker(platform: Platform, opts: CreateKernelOptions & { compileInWorker?: boolean; shared?: boolean; transferRestore?: boolean }, progress: (p: BootProgress) => void, gpu?: GpuRenderer, mounts: ReturnType<typeof parseMounts> = [], cameraStore?: CameraFrameStore): Promise<WorkerKernel> {
+export async function createKernelInWorker(platform: Platform, opts: CreateKernelOptions & { compileInWorker?: boolean; shared?: boolean; transferRestore?: boolean; restoreOnce?: boolean }, progress: (p: BootProgress) => void, gpu?: GpuRenderer, mounts: ReturnType<typeof parseMounts> = [], cameraStore?: CameraFrameStore): Promise<WorkerKernel> {
 	const { signal } = opts;
 	const src = opts.kernel ?? platform.defaultKernel();
 	const compileHere = !opts.compileInWorker && !(src instanceof WebAssembly.Module);
@@ -1303,7 +1303,8 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 		const distro = opts.distro === undefined ? undefined
 			: toWorkerDisks([typeof opts.distro === "string" || opts.distro instanceof URL
 				? distroSpecOf(opts.distro, platform.distroSpec) : readOnlySpec(opts.distro as DiskSpec)], platform)[0][0];
-		const [restore, restoreTransfer] = toWorkerRestore(opts.restore, !!opts.transferRestore);
+		// A snapshot the caller restores once crosses by transfer unless it is shared.
+		const [restore, restoreTransfer] = toWorkerRestore(opts.restore, !!opts.transferRestore || !!opts.restoreOnce);
 		// net.tailscale: the node runs here; the worker's NetStack passes its packets (attachTailscale()).
 		let net = opts.net as NetSpec | undefined;
 		if (net?.tailscale) {
@@ -1373,10 +1374,10 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 		}
 	}
 	if (tailscale) vm.attachTailscale(tailscale, (opts.net as NetSpec).tailscale?.guestAddress !== false);
-	// transferRestore with shared memory: given up as a transferred buffer would be (detached), so
-	// what keeps the caller's options does not keep the machine's memory a second time.
+	// transferRestore or restoreOnce with shared memory: given up as a transferred buffer would be
+	// (detached), so what keeps the caller's options does not keep the machine's memory a second time.
 	const m = opts.restore?.memory;
-	if (opts.transferRestore && typeof SharedArrayBuffer === "function" && m?.buffer instanceof SharedArrayBuffer) opts.restore!.memory = new Uint8Array(0);
+	if ((opts.transferRestore || opts.restoreOnce) && typeof SharedArrayBuffer === "function" && m?.buffer instanceof SharedArrayBuffer) opts.restore!.memory = new Uint8Array(0);
 	await vm.started;
 	// Aborted after the worker's kernel started but before its "started" arrived here.
 	if (signal?.aborted) {

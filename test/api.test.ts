@@ -3321,7 +3321,7 @@ console.log(stdout.trim());
 		await c.waitFor(/worker-w-kept/);
 		vm3.write("poweroff\n");
 		assert.equal((await vm3.exited).code, 0);
-		await assert.rejects(boot(t, { vsock: false, restore: snap, log: () => {} }), /snapshot: its memory is empty \(transferRestore gave it to an earlier restore\)/);
+		await assert.rejects(boot(t, { vsock: false, restore: snap, log: () => {} }), /snapshot: its memory is empty \(transferRestore or restoreOnce gave it to an earlier restore\)/);
 	});
 
 	test("worker mode: transferRestore detaches a memory under 2 GiB", async (t) => {
