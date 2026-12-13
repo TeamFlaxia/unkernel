@@ -65,6 +65,27 @@ export interface VkShaderTranslator {
 	translate(spirv: Uint8Array, opts: VkShaderOpts): VkShaderResult;
 }
 
+/**
+ * translate() is pure: the WGSL depends on the SPIR-V and opts alone (the
+ * translator's passes seed their maps, .agents/vk.md), so a pair translates
+ * once. The cache is module-wide, so a lost WebGPU device (a new translator
+ * instance) still needs no second naga run for the next program's shaders.
+ * Cleared whole at the bound: shaders are large and few are live at a time.
+ */
+const TRANSLATE_CACHE_MAX = 512;
+const translateCache = new Map<string, VkShaderResult>();
+
+/** A compact, stable key for SPIR-V bytes (two FNV-1a passes and the length). */
+function spirvHash(spirv: Uint8Array): string {
+	let a = 0x811c9dc5, b = 0x9e3779b9;
+	for (let i = 0; i < spirv.length; i++) {
+		const x = spirv[i]!;
+		a = Math.imul(a ^ x, 0x01000193);
+		b = Math.imul(b + x, 0x85ebca6b);
+	}
+	return `${spirv.length.toString(36)}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
 // WebGPU format names at their SPIR-V ImageFormat numbers.
 const SPIRV_FORMATS = ["", "rgba32float", "rgba16float", "r32float", "rgba8unorm", "rgba8snorm", "rg32float", "rg16float", "", "r16float", "rgba16unorm", "rgb10a2unorm", "rg16unorm", "rg8unorm", "r16unorm", "r8unorm", "rgba16snorm", "rg16snorm", "rg8snorm", "r16snorm", "r8snorm", "rgba32sint", "rgba16sint", "rgba8sint", "r32sint", "rg32sint", "rg16sint", "rg8sint", "r16sint", "r8sint", "rgba32uint", "rgba16uint", "rgba8uint", "r32uint", "rgb10a2uint", "rg32uint", "rg16uint", "rg8uint", "r16uint", "r8uint"];
 
@@ -122,6 +143,10 @@ export async function loadVkShader(wasm: BufferSource | Response | Promise<Respo
 			if (opts.features?.length) text += `features=${opts.features.join(",")}\n`;
 			if (opts.subgroupSize) text += `subgroupSize=${opts.subgroupSize}\n`;
 			for (const v of opts.link ?? []) text += `link.${v.location}=${v.interpolation},${v.sampling}\n`;
+			// The opts text plus the SPIR-V identify the output: reuse it.
+			const key = `${spirvHash(spirv)}#${text}`;
+			const hit = translateCache.get(key);
+			if (hit) return hit;
 			const o = enc.encode(text);
 			const sp = e.kwvk_alloc(spirv.length);
 			const op = e.kwvk_alloc(o.length);
@@ -141,6 +166,8 @@ export async function loadVkShader(wasm: BufferSource | Response | Promise<Respo
 			}
 			const r = JSON.parse(json) as VkShaderResult & { error?: string };
 			if (r.error !== undefined) throw new Error(r.error);
+			if (translateCache.size >= TRANSLATE_CACHE_MAX) translateCache.clear();
+			translateCache.set(key, r);
 			return r;
 		},
 	};

@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { readTexture, type Conn } from "../js/core/vk-host.ts";
+import { readTexture, VkRenderer, Conn } from "../js/core/vk-host.ts";
 import { loadVkShader } from "../js/core/vk-shader.ts";
 import { prepareVk, startVk, VK_PORT, type VkGpuDevice, type VkModules } from "../js/core/vk.ts";
 import type { Vsock, VsockConnection } from "../js/core/vsock.ts";
@@ -218,6 +218,66 @@ test("the translator: a compute shader to WGSL", { skip: !existsSync(wasm) && `n
 	assert.ok(bnd, JSON.stringify(r.bindings));
 	assert.equal(bnd.kind, "storage");
 	assert.throws(() => t.translate(new Uint8Array(16), { stage: "compute", entryPoint: "main" }));
+});
+
+test("the translator memoizes a (SPIR-V, opts) pair", { skip: !existsSync(wasm) && `no ${wasm} (vk/build.sh naga)` }, async () => {
+	const words = [...readFileSync(join(root, "test/vk/guest/double_comp.h"), "utf8").matchAll(/0x[0-9a-f]{8}/gi)].map((m) => Number(m[0]));
+	const spv = new Uint8Array(new Uint32Array(words).buffer);
+	const t = await loadVkShader(pathToFileURL(wasm));
+	const a = t.translate(spv, { stage: "compute", entryPoint: "main" });
+	const b = t.translate(new Uint8Array(spv), { stage: "compute", entryPoint: "main" });
+	assert.equal(a, b, "the same SPIR-V and opts is one cached result");
+	const c = t.translate(spv, { stage: "compute", entryPoint: "main", spec: { 0: 1 } });
+	assert.notEqual(a, c, "a different opt translates separately");
+});
+
+/** The device bits Conn.translate and createPipeline touch, counting object creations. */
+function fakeGpu() {
+	const created = { shaders: 0, render: 0, compute: 0 };
+	const device: any = {
+		features: new Set<string>(),
+		limits: { maxComputeInvocationsPerWorkgroup: 256, maxComputeWorkgroupSizeX: 256, maxComputeWorkgroupSizeY: 256, maxComputeWorkgroupSizeZ: 64, maxStorageBuffersPerShaderStage: 8, maxUniformBuffersPerShaderStage: 12, maxBindGroups: 4, maxBufferSize: 1 << 30 },
+		lost: new Promise(() => {}),
+		addEventListener() {},
+		createBindGroupLayout: (d: any) => ({ kind: "bgl", d }),
+		createBindGroup: (d: any) => ({ kind: "bg", d }),
+		createPipelineLayout: (d: any) => ({ kind: "pl", d }),
+		createShaderModule: (d: any) => (created.shaders++, { kind: "module", d, getCompilationInfo: async () => ({ messages: [] }) }),
+		createRenderPipeline: (d: any) => (created.render++, { kind: "render", d }),
+		createComputePipeline: (d: any) => (created.compute++, { kind: "compute", d }),
+		queue: { onSubmittedWorkDone: async () => {}, submit() {} },
+	};
+	return { device, created };
+}
+
+test("Conn.translate: one shader module per (code, opts) across connections, and one pipeline per descriptor", () => {
+	const { device, created } = fakeGpu();
+	let translations = 0;
+	const shaders = {
+		translate(_spv: Uint8Array, opts: { entryPoint: string }) {
+			translations++;
+			return { wgsl: `fn ${opts.entryPoint}() {}`, entryPoint: opts.entryPoint, bindings: [] };
+		},
+	};
+	const r = new VkRenderer({ device, adapter: {}, shaders, log: () => {} } as never);
+	const a = new Conn(r, () => {}, 1), b = new Conn(r, () => {}, 2);
+	const code = new Uint8Array([1, 2, 3]);
+	for (const c of [a, b]) c.objs.set(1, { t: "shader", id: 1, code, hash: "h", cache: new Map(), baseBuiltins: false });
+	const opts = { stage: "compute" as const, entryPoint: "main" };
+	const ta = a.translate(1, opts), tb = b.translate(1, opts);
+	assert.equal(ta.module, tb.module, "one GPUShaderModule serves both connections");
+	assert.equal(translations, 1, "the WGSL translated once");
+	assert.equal(created.shaders, 1);
+	const tc = b.translate(1, { stage: "compute", entryPoint: "main", flipY: true });
+	assert.notEqual(tc.module, ta.module, "a different opt is a different module");
+	assert.equal(created.shaders, 2);
+	// layouts are rebuilt per connection but keyed by content, so are the pipelines
+	const la = a.makePipelineLayout([a.emptyBGL]), lb = b.makePipelineLayout([b.emptyBGL]);
+	const pa = a.createPipeline({ label: "a", layout: la, compute: { module: ta.module, entryPoint: "main" } });
+	const pb = b.createPipeline({ label: "b", layout: lb, compute: { module: tb.module, entryPoint: "main" } });
+	assert.equal(pa, pb, "the same descriptor gets one GPUComputePipeline");
+	assert.equal(created.compute, 1, "created once");
+	assert.equal(a.stats.pipelines, 1);
 });
 
 test("readTexture: the staging buffer is destroyed when mapAsync fails, and rows are packed on a retry", async () => {
