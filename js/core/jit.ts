@@ -474,6 +474,9 @@ export class JitHost {
 		this.#tail ??= jitTail();
 		this.#wideMul ??= jitWideMul();
 		// Chaining between modules (kwemu.md) unless KW_JIT_CHAIN=0; module format v2 only with KW_JIT_V2=1.
+		// Measured on the wasm64 JIT harness (a64/performance.md, 2026-12-13): v2 within ±2.6% with 3-21% larger
+		// modules, so it stays off; chaining is 0.6-2.8% ahead except on the call-dense fib guest (29-33% faster with it off),
+		// so it stays on: the chained exit's cost on returns is the open lever, not the default.
 		const env = this.#envs();
 		const v2 = env.v2, chain = this.#tail && env.chain;
 		// Eager compiling only for a measurement (KW_JIT_EAGER=1): every block on its first entry.

@@ -140,6 +140,42 @@ the same guests, medians of 5): sieve+fib 1204 MIPS (memory32 1303), mem
 1277 with NZCV packed after every producer. Modules average 1-1.4 KiB
 and take 0.1-0.3 ms each to compile and install.
 
+**JIT defaults: chaining and module format v2** (2026-12-13,
+`kwemu-harness-jit.wasm` at the default threshold, the 12-thread host, load
+1.6 rising to 4.6 over the session, which is why only paired ratios count;
+a threshold-mode driver of the same host as the tests, one configuration
+per process, `--reps 3` medians, nine interleaved rounds of the three
+configurations in a Latin square over their positions; MIPS medians, and
+the median of the per-round paired ratios):
+
+| benchmark | default | v2 | chain off | v2 vs default | chain off vs default |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| sieve+fib | 748.4 | 736.1 | 739.4 | -0.2% | -1.0% |
+| mem | 861.4 | 860.8 | 887.4 | +0.5% | +2.0% |
+| fib | 587.6 | 573.4 | 771.5 | -2.6% | +29.2% |
+| fp | 320.3 | 322.5 | 311.7 | +0.2% | -0.6% |
+| sha | 1360.0 | 1396.3 | 1415.0 | +0.1% | -1.1% |
+| interp | 903.9 | 882.9 | 864.4 | +1.1% | -2.8% |
+
+Module format v2 has no gain: two earlier interleaved sessions of the same
+driver put the paired median at -1.6 to +1.9% and -2.0 to +0.6% per case
+(6 and 8 rounds), none of it resolving, and its modules are 3-21% larger
+for the same compile count (sha 14 to 17 KiB, sieve+fib 35 to 38, fp 187 to
+193, fib 13 to 14, mem 4 to 4, interp 8 to 8). It stays off, which agrees
+with the perl-kernel A/B (`KW_JIT_V2=1`: +20.4% and +34.4% cycles,
+kwemu.md, Rejected designs). Chaining stays on: off is 0.6-2.8% slower on
+interp, fp, sha and sieve+fib (mem the one case on both sides of zero,
+-2.7% in the first session and +2.0% here), but the call-dense fib guest
+is 29-33% faster without it (every round: +18.5 to +47.5%, median +33% in
+an 8-round 5-rep run) and with it compiles three modules more for fib (7
+modules, 13 KiB, against 4 and 6 KiB): returns pay for the chained exit
+more than the round trip through `run` saves. The `--jit` eager columns
+agree that chaining pays on the other shapes (two rounds each: mem 509.6
+and 462.6 against 618.8 and 646.9 MIPS, sha 1057.4 and 1007.3 against
+1386.7 and 1235.7, fp 352.5 and 347.9 against 397.3 and 379.0), so the fib
+regression is the "shorter path through the chained exit" lever (Next
+levers), not a reason to flip the default on one synthetic guest.
+
 **Fused access windows** (2026-12-10, i7-10700K, Node 26.14.0, UP build,
 `node test/jit-ab.mjs A B --rounds 21 --reps 3`, MIPS medians over 21
 interleaved rounds of 3 reps): fib 1289.2 to 1409.2 (+9.3%), sha 2536.4 to
@@ -507,7 +543,8 @@ per-target links and module format v2 are all measured and rejected
 (kwemu.md, Rejected designs): each cut transfers or instructions and
 lost in cycles to the code it added. Open there: structured forward
 branches for hops inside a region and a shorter path through the
-chained exit (both in progress, unmeasured), the two variance
+chained exit (both in progress; the harness's fib guest pays 29-33% for
+the chained exit, JIT defaults above), the two variance
 mechanisms.
 
 In this front end, `scvtf` and `fcvtzs` with the integer in a V
