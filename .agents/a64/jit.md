@@ -192,19 +192,23 @@ the first.
 
 ## NZCV: the contract between alu.zig and its consumers
 
-- `cm.l_nzcv` holds NZCV in bits 31..28 on every path that leaves
-  straight-line code: the core calls `sync(e)` (each family's) before
-  every exit, member transfer and self-loop back edge, and the epilogue
-  stores l_nzcv when any op has `flags_write`. Every exit and hand-back
-  thus leaves regs.nzcv exact.
+- `cm.l_nzcv` holds NZCV in bits 31..28 on every path that leaves compiled
+  code: the core calls `sync(e)` (each family's) before every exit,
+  hand-back, stop and self-loop back edge, and the epilogue stores l_nzcv
+  when any op has `flags_write`. Every exit and hand-back thus leaves
+  regs.nzcv exact. A same-function region member transfer calls `transfer`
+  instead and carries ALU's lazy operands and runtime kind descriptor; the
+  region's single epilogue packs a still-carried descriptor once.
 - A consumer asks `alu.cond(e, mask)` (pushes an i32: the condition holds)
   or `alu.nzcv(e)` (the whole word as i64), never l_nzcv itself. Both push
   an expression and change no state and no local but their own, so they
   may be called on any path, also while the caller holds values in `l_t`.
 - `sync` emits code only for the path it is called on and must not change
   the emit-time state of the path that continues.
-- `alu.beginMember` starts every block and member with nothing known but
-  l_nzcv.
+- `alu.beginMember` starts a single block with l_nzcv exact, and a region
+  member with the runtime descriptor of whichever member transferred to it
+  (zero, exact, on an initial entry from `run`). A checked entry's stop path
+  materialises from that descriptor before any op of the member runs.
 - Before a branch back to the start of the block or member being emitted
   the core calls `syncHead` instead (vec's sync, alu's `syncHead`, the
   others' `sync`). alu.zig skips NZCV there when the block writes it
@@ -219,10 +223,12 @@ CCMP/CCMN add their condition in `l_alu + 3` and their default NZCV.
 `a == b`, HS `ge_u`, GT `gt_s`, ...), MI/PL the sign of R, VS/VC and the
 signed conditions after CMN from the overflow term, a CCMP chain a
 `select`; ADC's carry is `cond(HS)`. NZCV is packed into l_nzcv (about 20
-wasm ops) only by `sync` on the path that leaves, or once right after a
-producer whose flags reach the end of its member (the "eager" site; not in
-a self-loop block, whose back edge may skip it). A backward scan in
-`beginMember` marks producers whose flags are overwritten before any read
+wasm ops) by `sync` on the path that leaves, or in a single block once right
+after a producer whose flags reach its end (the "eager" site; not in a
+self-loop block, whose back edge may skip it). Region members carry lazy
+operands, a constant B moved to its local, and the kind/CCMP descriptor over
+member transfers, packing only on an exit or checked-entry stop. A backward
+scan in `beginMember` marks producers whose flags are overwritten before any read
 and before anything that can leave (an op of another family counts as
 both): they emit only their register result, or nothing. ADCS/SBCS pack
 NZCV exactly. A `generic` call leaves NZCV exact (`alu.exactNow`).

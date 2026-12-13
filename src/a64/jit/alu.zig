@@ -10,13 +10,13 @@
 //! NZCV (owned here; consumed by branch.zig, csel, ccmp, adc). The contract
 //! the other files rely on:
 //!  - common.zig's l_nzcv holds NZCV in bits 31..28 (as regs.nzcv) on every
-//!    path that leaves straight-line code: the core calls `sync` before each
-//!    exit, member transfer and self-loop back edge, and the epilogue stores
-//!    l_nzcv to regs.nzcv when any op of the module has flags_write. So
-//!    every exit and hand-back leaves regs.nzcv exact (an event, the next
-//!    block or the interpreter may read it).
-//!  - `beginMember` starts each block / member with nothing known but
-//!    l_nzcv (a member is entered from other members and from `run`).
+//!    path that leaves compiled code: the core calls `sync` before each exit,
+//!    hand-back and stop, and the epilogue stores l_nzcv to regs.nzcv when any
+//!    op of the module has flags_write. A same-function region transfer keeps
+//!    the lazy operands and their runtime descriptor instead.
+//!  - `beginMember` starts a single block with l_nzcv exact, and a region
+//!    member with the runtime descriptor of whichever member transferred to
+//!    it (zero, exact, on an initial entry from `run`).
 //!  - A consumer asks `cond(e, mask)` for a condition (`ops.condMask`: bit i
 //!    = the condition holds for NZCV = i); anything that needs the whole
 //!    word calls `nzcv(e)` (pushes it as an i64). Both emit an expression
@@ -39,10 +39,11 @@
 //! 0, else its constant). A consumer computes its condition from them
 //! directly (CMP + B.cond is one i64 compare, CSEL a compare and a select,
 //! ADC's carry a compare). NZCV is materialised into l_nzcv by `sync` on
-//! the path that leaves, or, when a producer's flags reach the end of its
-//! member anyway (where it exits or hands back), once right after the
-//! producer on the main path (`synced`: no copy on every exit path); not
-//! in a block compiled as its own loop, whose back edge may skip them. A
+//! the path that leaves. In a single block, when a producer's flags reach its
+//! end anyway, this happens once right after the producer on the main path
+//! (`synced`: no copy on every exit path); not in a block compiled as its own
+//! loop, whose back edge may skip them. Region members carry their lazy state
+//! through member transfers and pack it only at a real exit or stop. A
 //! backward scan in `beginMember` marks producers whose flags are
 //! overwritten before anything reads them or the code can leave (`dead`):
 //! they emit only their register result, or nothing (CMP, TST, CCMP).
@@ -69,6 +70,10 @@ const l_fa = cm.l_alu; // A
 const l_fb = cm.l_alu + 1; // B (when not a constant)
 const l_fr = cm.l_alu + 2; // R
 const l_fc = cm.l_alu + 3; // CCMP/CCMN: its condition held (0 / 1)
+// Across a region member transfer: kind in bits 0..1, CCMP in bit 2 and its
+// default NZCV in bits 3..6. B is then always in l_fb (zero means .exact).
+const l_fk = cm.l_alu + 4;
+const l_ft = cm.l_alu + 5; // partial NZCV while materialising l_fk
 
 /// What the flags are, as far as the emitter knows.
 pub const Kind = enum(u8) {
@@ -80,6 +85,8 @@ pub const Kind = enum(u8) {
     sub,
     /// N and Z of R, C = V = 0 (ANDS, BICS, TST).
     logic,
+    /// l_fk describes the state received from another region member.
+    carried,
 };
 
 /// This family's part of the module's emission state (`e.x.alu`).
@@ -161,6 +168,12 @@ fn effect(o: Op) Fx {
 
 pub fn beginMember(e: *Emit, o: []const Op) void {
     var x: Ext = .{};
+    if (e.rg != null) {
+        // A region member may receive another member's lazy operands. The
+        // descriptor is zero (exact) on an initial entry from `run`.
+        x.kind = .carried;
+        x.synced = false;
+    }
     // Backward: is NZCV live after op k?
     var live = true; // the member ends in an exit or a hand-back
     var written = false;
@@ -200,12 +213,11 @@ fn isDead(e: *Emit, at: At) bool {
     return at.k < 64 and e.x.alu.dead & (@as(u64, 1) << @intCast(at.k)) != 0;
 }
 
-/// A live producer set the lazy state: materialise NZCV at once when its
-/// flags reach the member's end (every way out would need them), unless the
-/// block is compiled as its own loop (whose back edge may skip them,
-/// `head_dead`). A self-loop that is a region's guest materialises them as
-/// every member does: with lazy flags there, the A64 block fuzz found a stale
-/// NZCV written back (seed 12899, KWEMU_JIT_SIMD=0).
+/// A live producer set the lazy state. In a single block, materialise NZCV at
+/// once when its flags reach the end (every way out would need them), unless
+/// the block is its own loop (whose back edge may skip them, `head_dead`). A
+/// region member instead carries the state into its successor; only a path
+/// that really leaves the region materialises it.
 fn produced(e: *Emit, at: At, kind: Kind, bk: ?u64, ccmp: bool, def: u4) void {
     e.x.alu.kind = kind;
     e.x.alu.bk = bk;
@@ -213,7 +225,7 @@ fn produced(e: *Emit, at: At, kind: Kind, bk: ?u64, ccmp: bool, def: u4) void {
     e.x.alu.def = def;
     e.x.alu.synced = kind == .exact;
     const last = at.k < 64 and e.x.alu.last & (@as(u64, 1) << @intCast(at.k)) != 0;
-    if (last and (!at.self_loop or e.rg != null) and !e.x.alu.synced) {
+    if (last and e.rg == null and !at.self_loop and !e.x.alu.synced) {
         e.site = 3;
         materialise(e);
         e.set(cm.l_nzcv);
@@ -229,9 +241,54 @@ pub fn exactNow(e: *Emit) void {
     e.x.alu.synced = true;
 }
 
+/// Carry this member's lazy state through a same-function region transfer.
+/// A constant B moves into l_fb so the successor's checked-entry stop path
+/// needs no emit-time knowledge of the producer.
+pub fn transfer(e: *Emit) void {
+    const x = &e.x.alu;
+    if (x.kind == .carried) return;
+    if (x.bk) |k| {
+        e.k64(k);
+        e.set(l_fb);
+    }
+    var desc: u64 = @intFromEnum(x.kind);
+    if (x.ccmp) desc |= 4 | (@as(u64, x.def) << 3);
+    e.k64(desc);
+    e.set(l_fk);
+}
+
+/// A checked entry is reached only by a region transfer (or initially with
+/// l_fk = 0). Its stop paths therefore know the lazy kind only at run time.
+pub fn checkedEntry(e: *Emit) void {
+    e.x.alu.kind = .carried;
+    e.x.alu.bk = null;
+    e.x.alu.ccmp = false;
+    e.x.alu.def = 0;
+    e.x.alu.synced = false;
+}
+
 pub fn sync(e: *Emit) void {
-    if (e.x.alu.synced) return;
-    materialise(e);
+    const x = &e.x.alu;
+    // A region's single epilogue packs a carried exit once, rather than
+    // duplicating the runtime-kind materialiser at every side exit.
+    if (e.rg != null and e.site == 0 and x.kind == .carried) return;
+    if (!x.synced) {
+        materialise(e);
+        e.set(cm.l_nzcv);
+    }
+    // Any region path that synced here is exact now. In particular, a loop
+    // head and a cross-function transfer must not see an older descriptor.
+    if (e.rg != null) {
+        e.k64(0);
+        e.set(l_fk);
+    }
+}
+
+/// Pack the runtime descriptor at a region module's single exit. Static
+/// producers have already set it to exact, so they only take its first arm.
+pub fn epilogue(e: *Emit) void {
+    e.site = 0;
+    materialiseCarried(e);
     e.set(cm.l_nzcv);
 }
 
@@ -311,7 +368,7 @@ fn inner(e: *Emit, c: u4) void {
         return sign(e, pos);
     }
     switch (e.x.alu.kind) {
-        .exact => unreachable,
+        .exact, .carried => unreachable,
         .sub => switch (c >> 1) {
             3 => { // VS / VC
                 overflow(e);
@@ -394,6 +451,10 @@ fn testMask(e: *Emit, mask: u16, exact: bool) void {
 pub fn cond(e: *Emit, mask: u16) void {
     const x = &e.x.alu;
     if (mask == 0xffff) return e.k32(1);
+    // A member-entry consumer has no static producer to specialise for. The
+    // runtime descriptor still avoids storing NZCV; only this expression
+    // packs it before testing the mask.
+    if (x.kind == .carried) return testMask(e, mask, false);
     const c = condOf(mask) orelse {
         // Not a condition code's mask: test it against the whole word.
         return testMask(e, mask, false);
@@ -414,12 +475,8 @@ pub fn nzcv(e: *Emit) void {
     materialise(e);
 }
 
-/// Push NZCV (bits 31..28, an i64) computed from the lazy state.
-fn materialise(e: *Emit) void {
-    const x = &e.x.alu;
-    if (x.kind == .exact) return e.get(cm.l_nzcv);
-    e.statInc(jc.Jx.sync_site + e.site);
-    e.site = 0; // a sync no caller named is an exit
+/// Push N and Z of the lazy result, leaving the value on the stack.
+fn materialiseNZ(e: *Emit) void {
     // N: bit 63 of R to bit 31
     e.get(l_fr);
     e.k64(32);
@@ -433,25 +490,109 @@ fn materialise(e: *Emit) void {
     e.k64(30);
     e.op(W.i64_shl);
     e.op(W.i64_or);
-    if (x.kind != .logic) {
-        // C
-        if (x.kind == .sub) {
-            e.get(l_fa);
-            pushB(e);
-            e.op(W.i64_ge_u);
-        } else carryAdd(e, true);
-        e.op(W.i64_ext_u);
-        e.k64(29);
-        e.op(W.i64_shl);
-        e.op(W.i64_or);
-        // V
-        overflow(e);
-        e.k64(63);
-        e.op(W.i64_shr_u);
-        e.k64(28);
-        e.op(W.i64_shl);
-        e.op(W.i64_or);
+}
+
+/// Append C and V for the static kind in e.x.alu (N and Z are on the stack).
+fn materialiseCV(e: *Emit) void {
+    const x = &e.x.alu;
+    if (x.kind == .logic) return;
+    // C
+    if (x.kind == .sub) {
+        e.get(l_fa);
+        pushB(e);
+        e.op(W.i64_ge_u);
+    } else carryAdd(e, true);
+    e.op(W.i64_ext_u);
+    e.k64(29);
+    e.op(W.i64_shl);
+    e.op(W.i64_or);
+    // V
+    overflow(e);
+    e.k64(63);
+    e.op(W.i64_shr_u);
+    e.k64(28);
+    e.op(W.i64_shl);
+    e.op(W.i64_or);
+}
+
+fn runtimeKind(e: *Emit) void {
+    e.get(l_fk);
+    e.k64(3);
+    e.op(W.i64_and);
+}
+
+/// Push NZCV described by l_fk. This is inline deliberately: a module helper
+/// for materialisation was measured to cost compile time without a time win.
+fn materialiseCarried(e: *Emit) void {
+    runtimeKind(e);
+    e.op(W.i64_eqz);
+    e.open(W.@"if", W.i64_t);
+    e.get(cm.l_nzcv);
+    e.op(W.@"else");
+    e.statInc(jc.Jx.sync_site + e.site);
+    materialiseNZ(e);
+    e.set(l_ft);
+    runtimeKind(e);
+    e.k64(@intFromEnum(Kind.logic));
+    e.op(W.i64_ne);
+    e.open(W.@"if", W.void_t);
+    runtimeKind(e);
+    e.k64(@intFromEnum(Kind.sub));
+    e.op(W.i64_eq);
+    e.open(W.@"if", W.void_t);
+    const kind = e.x.alu.kind;
+    const bk = e.x.alu.bk;
+    e.x.alu.kind = .sub;
+    e.x.alu.bk = null;
+    e.get(l_ft);
+    materialiseCV(e);
+    e.set(l_ft);
+    e.op(W.@"else");
+    e.x.alu.kind = .add;
+    e.get(l_ft);
+    materialiseCV(e);
+    e.set(l_ft);
+    e.x.alu.kind = kind;
+    e.x.alu.bk = bk;
+    e.close();
+    e.close();
+    // CCMP/CCMN: replace the arithmetic flags by the carried default when
+    // its condition did not hold.
+    e.get(l_fk);
+    e.k64(4);
+    e.op(W.i64_and);
+    e.op(W.i32_wrap);
+    e.open(W.@"if", W.void_t);
+    e.get(l_ft);
+    e.get(l_fk);
+    e.k64(3);
+    e.op(W.i64_shr_u);
+    e.k64(0xf);
+    e.op(W.i64_and);
+    e.k64(28);
+    e.op(W.i64_shl);
+    e.get(l_fc);
+    e.op(W.i32_wrap);
+    e.op(W.select);
+    e.set(l_ft);
+    e.close();
+    e.get(l_ft);
+    e.close();
+}
+
+/// Push NZCV (bits 31..28, an i64) computed from the lazy state.
+fn materialise(e: *Emit) void {
+    const x = &e.x.alu;
+    if (x.kind == .exact) return e.get(cm.l_nzcv);
+    if (x.kind == .carried) {
+        materialiseCarried(e);
+        e.site = 0;
+        return;
     }
+    e.statInc(jc.Jx.sync_site + e.site);
+    e.site = 0; // a sync no caller named is an exit
+    materialiseNZ(e);
+    materialiseCV(e);
     if (x.ccmp) {
         e.k64(@as(u64, x.def) << 28);
         e.get(l_fc);

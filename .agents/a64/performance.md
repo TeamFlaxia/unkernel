@@ -491,8 +491,6 @@ Apk and shell rows:
    apk/shell rows each. Lighter prologues need a region-wide "written
    before every exit" analysis (loading only the entered member's
    registers was slower; kwemu.md, Rejected designs).
-2. **NZCV materialisation**: about 3%. Carrying lazy state across member
-   transfers needs a runtime kind for the checked entry's stop path.
 
 The shared-core levers come first for long-running compiled code (the
 Perl kernels, node and bun loops; kwemu.md, Next steps; 2026-12-04).
