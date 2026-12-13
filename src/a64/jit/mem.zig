@@ -47,6 +47,9 @@ pub const Ext = struct {
     pend: u16 = 0xffff,
     /// The partner's memarg offset from l_host.
     pend_off: u64 = 0,
+    /// at.k of an access whose address a preceding `add_i` already formed in
+    /// l_va (emit.zig, `foldVA`); 0xffff: none.
+    va: u16 = 0xffff,
 };
 
 /// The host address of a pair or Q access (i64), kept for its other parts.
@@ -135,6 +138,21 @@ fn vaImm(e: *Emit, b: u8, off: u64) void {
         }
     }
     e.set(cm.l_va);
+}
+
+/// The offset from its base of an access whose address `vaImm` forms from a
+/// static immediate (the immediate forms, no writeback), or null for a
+/// register offset or a pre/post index (whose address is not `base + imm`
+/// alone). A preceding `add_i` that computed the base folds the access's
+/// address (emit.zig, `foldVA`): these are exactly the forms that may then
+/// skip `vaImm`.
+pub fn vaOff(o: Op) ?i64 {
+    const imm: i64 = @bitCast(o.imm);
+    return switch (o.h) {
+        .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .str8_i, .str16_i, .str32_i, .str64_i, .ldp32, .ldp64, .stp32, .stp64, .ldr_q_i, .str_q_i, .ldp_q, .stp_q => imm,
+        .ldr_v => if (o.e == 0) imm else null,
+        else => null,
+    };
 }
 
 /// l_va = slot b + op2(slot c), op2(v) = ((v << s1) >>a s2) & mask.
@@ -403,6 +421,11 @@ fn fusion(e: *Emit, o: Op, at: At) bool {
 // ---- emission -----------------------------------------------------------------
 
 pub fn emit(e: *Emit, o: Op, at: At) void {
+    // A preceding `add_i` formed this access's address in l_va (emit.zig,
+    // `foldVA`): the immediate forms skip `vaImm`. A window this access
+    // opens still builds its own address from the base (it needs the check).
+    const have_va = e.x.mem.va == at.k;
+    if (have_va) e.x.mem.va = 0xffff;
     if (fusion(e, o, at)) return;
     const r_off = jc.tlb_r_off;
     const w_off = jc.tlb_w_off;
@@ -415,7 +438,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
             };
             switch (o.h) {
                 .ldr8_r, .ldr16_r, .ldr32_r, .ldr64_r => vaReg(e, o.b, o.c, o.e, o.f, o.imm),
-                else => if (wb) vaIndex(e, o, o.f) else vaImm(e, o.b, o.imm),
+                else => if (wb) vaIndex(e, o, o.f) else if (!have_va) vaImm(e, o.b, o.imm),
             }
             e.tlbCheck(at.k, at.pc, r_off, size);
             const signed = o.d != 0;
@@ -435,7 +458,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
             };
             switch (o.h) {
                 .str8_r, .str16_r, .str32_r, .str64_r => vaReg(e, o.b, o.c, o.e, o.f, o.imm),
-                else => if (wb) vaIndex(e, o, o.f) else vaImm(e, o.b, o.imm),
+                else => if (wb) vaIndex(e, o, o.f) else if (!have_va) vaImm(e, o.b, o.imm),
             }
             e.tlbCheck(at.k, at.pc, w_off, size);
             cm.get(e, o.a);
@@ -444,7 +467,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
         },
         .ldp32, .ldp64, .ldp32_w, .ldp64_w => {
             const wb = o.h == .ldp32_w or o.h == .ldp64_w;
-            if (wb) vaIndex(e, o, o.e) else vaImm(e, o.b, o.imm);
+            if (wb) vaIndex(e, o, o.e) else if (!have_va) vaImm(e, o.b, o.imm);
             e.tlbCheck(at.k, at.pc, r_off, 2 * size);
             keepHost(e);
             const signed = o.d != 0; // LDPSW
@@ -457,7 +480,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
         },
         .stp32, .stp64, .stp32_w, .stp64_w => {
             const wb = o.h == .stp32_w or o.h == .stp64_w;
-            if (wb) vaIndex(e, o, o.e) else vaImm(e, o.b, o.imm);
+            if (wb) vaIndex(e, o, o.e) else if (!have_va) vaImm(e, o.b, o.imm);
             e.tlbCheck(at.k, at.pc, w_off, 2 * size);
             keepHost(e);
             cm.get(e, o.a);
@@ -470,7 +493,9 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
         .ldr_v => {
             const n: u64 = @as(u64, 1) << @intCast(o.d);
             switch (o.e) {
-                0 => vaImm(e, o.b, o.imm),
+                0 => {
+                    if (!have_va) vaImm(e, o.b, o.imm);
+                },
                 1 => vaIndex(e, o, o.f),
                 else => vaReg(e, o.b, o.c, o.f, o.g, o.imm),
             }
@@ -481,7 +506,9 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
         },
         .ldr_q_i, .ldr_q_w, .ldr_q_r => {
             switch (o.h) {
-                .ldr_q_i => vaImm(e, o.b, o.imm),
+                .ldr_q_i => {
+                    if (!have_va) vaImm(e, o.b, o.imm);
+                },
                 .ldr_q_w => vaIndex(e, o, o.f),
                 else => vaReg(e, o.b, o.c, o.e, o.f, o.imm),
             }
@@ -501,7 +528,9 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
         },
         .str_q_i, .str_q_w, .str_q_r => {
             switch (o.h) {
-                .str_q_i => vaImm(e, o.b, o.imm),
+                .str_q_i => {
+                    if (!have_va) vaImm(e, o.b, o.imm);
+                },
                 .str_q_w => vaIndex(e, o, o.f),
                 else => vaReg(e, o.b, o.c, o.e, o.f, o.imm),
             }
@@ -520,7 +549,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
             if (o.h == .str_q_w) writeback(e, o);
         },
         .ldp_q, .ldp_q_w => {
-            if (o.h == .ldp_q_w) vaIndex(e, o, o.e) else vaImm(e, o.b, o.imm);
+            if (o.h == .ldp_q_w) vaIndex(e, o, o.e) else if (!have_va) vaImm(e, o.b, o.imm);
             e.tlbCheck(at.k, at.pc, r_off, 32);
             keepHost(e);
             if (e.simd) {
@@ -544,7 +573,7 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
             if (o.h == .ldp_q_w) writeback(e, o);
         },
         .stp_q, .stp_q_w => {
-            if (o.h == .stp_q_w) vaIndex(e, o, o.e) else vaImm(e, o.b, o.imm);
+            if (o.h == .stp_q_w) vaIndex(e, o, o.e) else if (!have_va) vaImm(e, o.b, o.imm);
             e.tlbCheck(at.k, at.pc, w_off, 32);
             keepHost(e);
             if (e.simd) {

@@ -194,6 +194,37 @@ pub fn emitOp(e: *Emit, o: Op, k: usize, pc: u64, b: *const Block, self_loop: bo
     }
 }
 
+/// The op emitted right after `at` in the same block or member (null at its
+/// end). The stream is decoded before emit (`e.x.member`, set by
+/// `beginMember`), so an op may fold its result into the next one's code.
+pub fn nextOp(e: *Emit, at: At) ?Op {
+    return if (at.k + 1 < e.x.member.len) e.x.member[at.k + 1] else null;
+}
+
+/// An ALU op left its result on the stack (it writes slot `o.a`) and the next
+/// op is a load or store that takes its address from it (the immediate
+/// forms, mem.zig `vaOff`): form the address once instead of reloading the
+/// slot there. The destination keeps the sum (architectural state: a
+/// hand-back writes it back) and l_va takes it plus the access's offset,
+/// which the access then uses as it is (mem.zig, `e.x.mem.va`). Nothing runs
+/// between the two ops, so nothing clobbers l_va, and the access still runs
+/// its guard and `tlbCheck`, which hand back before it executes. Returns
+/// false, emitting nothing, when the next op is not such an access.
+pub fn foldVA(e: *Emit, o: Op, at: At) bool {
+    if (o.a == O.zr) return false; // XZR: no state to write, and a base of XZR is its literal
+    const n = nextOp(e, at) orelse return false;
+    if (n.b != o.a) return false;
+    const off = mem.vaOff(n) orelse return false;
+    e.tee(cm.local(o.a));
+    if (off != 0) {
+        e.k64(@bitCast(off));
+        e.op(W.i64_add);
+    }
+    e.set(cm.l_va);
+    e.x.mem.va = @intCast(at.k + 1);
+    return true;
+}
+
 /// A load into XZR (`generic` in the tier, ops.xzrLoad) as its load kind,
 /// whose write to XZR mem.zig drops.
 fn xzrLoad(o: Op) ?Op {
