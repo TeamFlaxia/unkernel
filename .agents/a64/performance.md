@@ -167,7 +167,7 @@ kwemu.md, Rejected designs). Chaining stays on: off is 0.6-2.8% slower on
 interp, fp, sha and sieve+fib (mem the one case on both sides of zero,
 -2.7% in the first session and +2.0% here), but the call-dense fib guest
 is 29-33% faster without it (every round: +18.5 to +47.5%, median +33% in
-an 8-round 5-rep run) and with it compiles two modules more for fib (7
+an 8-round 5-rep run) and with it compiles three modules more for fib (7
 modules, 13 KiB, against 4 and 6 KiB): returns pay for the chained exit
 more than the round trip through `run` saves. The `--jit` eager columns
 agree that chaining pays on the other shapes (two rounds each: mem 509.6
