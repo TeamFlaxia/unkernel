@@ -136,6 +136,40 @@ test "a64 tier: a store through a writable alias of an exec-only mapping" {
     try t.expectEqual(@as(u64, 5), m.regs.x[0]);
 }
 
+test "a64 tier: a store through an alias retires both exec mappings of a page" {
+    // Two exec aliases of one host page fill an exec-TLB entry each: the
+    // page's reverse-map chain holds both (kwemu.zig, `XRmap`), so a store
+    // into the page retires both generations.
+    var m = try Machine.init(t.allocator);
+    defer m.deinit();
+    const pa = m.frame();
+    m.map(0x10000, pa, R | X);
+    m.map(0x20000, pa, R | X);
+    m.map(0x30000, pa, R | W);
+    m.code(0x50000, &.{ A.strw(3, 2, 0), A.svc });
+    const words = [_]u32{ A.addi(0, 0, 1), A.svc };
+    @memcpy(m.at(0x10000)[0..8], std.mem.sliceAsBytes(&words));
+    for ([_]u64{ 0x10000, 0x20000 }) |va| {
+        m.regs.x[0] = 0;
+        m.regs.pc = va;
+        try expectEv(&m, mach.EV_SYSCALL, m.run(100));
+        try t.expectEqual(@as(u64, 1), m.regs.x[0]);
+        m.cpu.xmapCheck();
+    }
+    // A guest store through the aliased page: no flush, no IC IVAU.
+    m.regs.x[2] = 0x30000;
+    m.regs.x[3] = A.addi(0, 0, 5);
+    m.regs.pc = 0x50000;
+    try expectEv(&m, mach.EV_SYSCALL, m.run(100));
+    for ([_]u64{ 0x10000, 0x20000 }) |va| {
+        m.regs.x[0] = 0;
+        m.regs.pc = va;
+        try expectEv(&m, mach.EV_SYSCALL, m.run(100));
+        try t.expectEqual(@as(u64, 5), m.regs.x[0]);
+        m.cpu.xmapCheck();
+    }
+}
+
 test "a64 tier: stores into code of pages that share a mark set" {
     // More code pages than a mark set has ways, all in one set (host pages
     // nmarks / mark_ways pages apart): marking the later ones evicts the
