@@ -16,11 +16,14 @@
 //!
 //! E0-a EL1 slice (`state.El1State`, gated on `el1_active`, off by
 //! default so EL0 behaviour is unchanged): MRS/MSR of the EL1 system
-//! registers in `el1Reg`, and MSR-immediate DAIFSet/DAIFClr. EL1
-//! translation (TTBR/TCR/SCTLR/MAIR) is storage only.
+//! registers in `el1Reg`, MSR-immediate DAIFSet/DAIFClr, and SVC from EL0
+//! taken to VBAR_EL1+0 instead of exiting to the host. EL1 translation
+//! (TTBR/TCR/SCTLR/MAIR) is storage only.
 
+const std = @import("std");
 const c = @import("common.zig");
 const core = @import("../cpu/core.zig");
+const ops = @import("ops.zig");
 
 pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
     if (inst & 0x7c00_0000 == 0x1400_0000) return branchImm(s, inst);
@@ -74,10 +77,81 @@ fn branchReg(s: c.St, inst: u32) c.Exit {
 fn exception(s: c.St, inst: u32) c.Exit {
     // opc<23:21>, op2<4:2>, LL<1:0>
     return switch (inst & 0x00e0_001f) {
-        0x0000_0001 => c.syscall(s), // SVC #imm16 (Linux ignores the immediate)
+        0x0000_0001 => svc(s, inst), // SVC #imm16 (Linux ignores the immediate)
         0x0020_0000 => c.breakpoint(s, inst), // BRK #imm16
         else => c.ill(s, inst), // HVC, SMC, HLT, TCANCEL, DCPS
     };
+}
+
+/// SVC: to the host (KW_EV_SYSCALL) as before, except in EL1 mode from
+/// EL0, where it is a guest exception taken at VBAR_EL1. The vector
+/// offset is always 0x0 (synchronous from a lower EL; the 0x80-step
+/// alignment and the other vectors are later slices), so the handler
+/// goes at VBAR_EL1 itself.
+fn svc(s: c.St, inst: u32) c.Exit {
+    const e = &s.priv().el1;
+    if (!e.el1_active or e.current_el != 0) return c.syscall(s);
+    e.elr_el1 = s.r.pc +% 4;
+    // SPSR_EL1 snapshot: NZCV from regs.nzcv, DAIF from the stored
+    // field, EL[3:2] = the source EL (0 here; SPSR records where ERET
+    // returns to), SPSel = 1 (SP_EL1 in use). Simplification: SPSel and
+    // EL are written as separate fields, not the architectural M[4:0]
+    // encoding; ERET reads them back the same way.
+    const src_el: u64 = e.current_el;
+    e.spsr_el1 = (s.r.nzcv & 0xf000_0000) | (@as(u64, e.daif & 0xf) << 6) | (@as(u64, 1) << 4) | (src_el << 2);
+    e.sp_el0 = s.r.sp;
+    s.r.sp = e.sp_el1;
+    e.current_el = 1;
+    // NZCV is not touched: the handler sees the EL0 flags, and ERET
+    // restores them from SPSR_EL1 if the handler changed them.
+    return redirect(s, inst, e.vbar_el1);
+}
+
+/// Retire an instruction that transfers control to `target` in EL1 mode
+/// (SVC entry, ERET), without exiting to the host.
+///
+/// Returns `.next` with pc preset to target - 4: the reference loop
+/// (decode.exec) advances pc by 4 for `.next`, landing on target. In
+/// the decoded-op tier the instruction is a block-ending `generic` op
+/// followed by a `goto` whose immediate is pc + 4; execGeneric cannot
+/// take a `.jump` from a generic op (unreachable there), and returning
+/// `.next` would fall into that goto. So patch the goto immediate of
+/// every decoded block that ends in this instruction to `target`
+/// (patchBlockGoto), which runOps then executes. In the reference loop
+/// and in tier single-stepping there is no goto to patch and the pc
+/// preset does the job. The patch search is O(nblocks) per EL1 entry;
+/// acceptable for the E0-a slice (exceptions are rare), to be replaced
+/// when the tier learns a real EL1 transfer op.
+fn redirect(s: c.St, inst: u32, target: u64) c.Exit {
+    patchBlockGoto(s, s.r.pc, inst, target);
+    s.r.pc = target -% 4;
+    return .next;
+}
+
+/// Point the trailing `goto` of every decoded block ending in the
+/// `generic` op `inst` at `pc` at `target` (see redirect). Only blocks
+/// in the same page can contain pc (a block never crosses a page).
+fn patchBlockGoto(s: c.St, pc: u64, inst: u32, target: u64) void {
+    const arena = s.m.opArena(ops.Op);
+    for (&s.m.priv.blocks.cold) |*b| {
+        if (b.op == std.math.maxInt(u32)) continue; // kwemu.op_gone
+        const bpc = s.m.priv.blocks.pcOf(b);
+        if (bpc == std.math.maxInt(u64)) continue; // empty way
+        if (bpc & ~@as(u64, 0xfff) != pc & ~@as(u64, 0xfff)) continue;
+        const base = s.m.opIndex(b.op);
+        var cur = bpc;
+        for (0..b.ninsn) |k| {
+            const o = arena[base + k];
+            if (cur == pc) {
+                if (o.h == .generic and o.aux() == inst and k + 1 < b.n) {
+                    const nxt = &arena[base + k + 1];
+                    if (nxt.h == .goto) nxt.imm = target;
+                }
+                break;
+            }
+            cur = ops.nextPc(o, cur);
+        }
+    }
 }
 
 fn system(s: c.St, inst: u32) c.Error!c.Exit {
