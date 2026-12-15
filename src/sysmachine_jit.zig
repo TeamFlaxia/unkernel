@@ -103,6 +103,7 @@ const Runtime = struct {
     saved_fsbase: u64 = 0,
     saved_gsbase: u64 = 0,
     sets_ptr: u64 = 0,
+    active_entry: u64 = 0,
 };
 pub var runtime: Runtime = .{};
 
@@ -138,7 +139,7 @@ fn helperGeneric(cpu: *Cpu, x: [*]u64, word: u32, pc: u64) callconv(.c) u32 {
 
 const SpecGroup = struct { pin_index: u8, base_slot: u8 = 0, min_off: i32, limit: u32 };
 const ConstSnap = struct { mask: u32 = 0, vals: [32]u64 = undefined };
-const Patch = struct { rel_pos: usize, imm: u64, code: u32, entry: u64 = 0, refund: i64 = 0, const_snap: u16 = 0xffff, no_spill: bool = false, flush_native: bool = false, saved_flags_rax: bool = false };
+const Patch = struct { rel_pos: usize, imm: u64, code: u32, entry: u64 = 0, refund: i64 = 0, const_snap: u16 = 0xffff, no_spill: bool = false, flush_native: bool = false, saved_flags_rax: bool = false, xmm_flags: bool = false };
 
 const Emitter = struct {
     buf: []u8,
@@ -160,21 +161,24 @@ const Emitter = struct {
     const_val: [32]u64 = undefined,
     snaps: [96]ConstSnap = undefined,
     nsnap: usize = 0,
-    pin_slots: [14]u8 = .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-    pin_written: [14]bool = .{ false, false, false, false, false, false, false, false, false, false, false, false, false, false },
+    pin_slots: [15]u8 = [_]u8{0} ** 15,
+    pin_written: [15]bool = [_]bool{false} ** 15,
     pin_count: u8 = 0,
     host_ptr_mode: bool = false,
     seg_bases: bool = false,
     no_chain_exit: bool = false,
-    head_slots: [14]u8 = .{ 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 },
+    head_slots: [15]u8 = [_]u8{255} ** 15,
     abs_slots: bool = false,
+    rcx_pinned: bool = false,
     slot_addr: u64 = 0,
     pin_has_rsp: bool = false,
     head_wo_mask: u32 = 0,
     loop_region: bool = false,
     loop_body_pos: usize = 0,
+    loop_head_pos: usize = 0,
     region_first_ninsn: u16 = 0,
     use_cache: bool = false,
+    hoist_tlb: bool = false,
     has_mem: bool = false,
     op_keep_const: bool = false,
     spec_mode: bool = false,
@@ -182,6 +186,7 @@ const Emitter = struct {
     spec_ngroups: u8 = 0,
     hi_zero: u32 = 0,
     fl_native: bool = false,
+    mem_suspend_flags: bool = false,
     loop_flags_dead: bool = false,
     ops_slice: []const Op = &.{},
     cur_k: usize = 0,
@@ -292,11 +297,202 @@ const Emitter = struct {
         try e.andnVex(dst, src1, RDI, w64);
         try e.memModrmTail(dst, RDI, @as(i32, slot) * 8, 0);
     }
+    fn savePinnedRcx(e: *Emitter) EmitError!void {
+        if (!e.rcx_pinned) return;
+        try e.byte(0x66);
+        try e.rex(true, 15, 0, RCX);
+        try e.bytes(&.{ 0x0f, 0x6e }); // movq xmm15, rcx
+        try e.modrmRR(15, RCX);
+    }
+    fn restorePinnedRcx(e: *Emitter) EmitError!void {
+        if (!e.rcx_pinned) return;
+        try e.byte(0x66);
+        try e.rex(true, 15, 0, RCX);
+        try e.bytes(&.{ 0x0f, 0x7e }); // movq rcx, xmm15
+        try e.modrmRR(15, RCX);
+    }
+    fn saveFlagsXmm15(e: *Emitter) EmitError!void {
+        try e.byte(0x9f); // lahf
+        try e.bytes(&.{ 0x0f, 0x90, 0xc0 }); // seto al
+        try e.byte(0x66);
+        try e.rex(true, 15, 0, RAX);
+        try e.bytes(&.{ 0x0f, 0x6e }); // movq xmm15, rax
+        try e.modrmRR(15, RAX);
+    }
+    fn restoreFlagsXmm15(e: *Emitter) EmitError!void {
+        try e.byte(0x66);
+        try e.rex(true, 15, 0, RAX);
+        try e.bytes(&.{ 0x0f, 0x7e }); // movq rax, xmm15
+        try e.modrmRR(15, RAX);
+        try e.bytes(&.{ 0x04, 0x7f }); // add al, 0x7f -> OF
+        try e.byte(0x9e); // sahf
+    }
+    fn mulxReg(e: *Emitter, dhi: u8, dlo: u8, src: u8, w64: bool) EmitError!void {
+        const b1: u8 = (if (dhi < 8) @as(u8, 0x80) else 0) | 0x40 | (if (src < 8) @as(u8, 0x20) else 0) | 0x02;
+        const vv: u8 = @truncate((~dlo) & 0xf);
+        const b2: u8 = (if (w64) @as(u8, 0x80) else 0) | (vv << 3) | 0x03;
+        try e.bytes(&.{ 0xc4, b1, b2, 0xf6 });
+        try e.modrmRR(dhi, src);
+    }
+    fn mulxMem(e: *Emitter, dhi: u8, dlo: u8, base: u8, disp: i32, w64: bool) EmitError!void {
+        const b1: u8 = (if (dhi < 8) @as(u8, 0x80) else 0) | 0x40 | (if (base < 8) @as(u8, 0x20) else 0) | 0x02;
+        const vv: u8 = @truncate((~dlo) & 0xf);
+        const b2: u8 = (if (w64) @as(u8, 0x80) else 0) | (vv << 3) | 0x03;
+        try e.bytes(&.{ 0xc4, b1, b2, 0xf6 });
+        try e.memModrmTail(dhi, base, disp, 0);
+    }
+    fn emitUmulhMulx(e: *Emitter, o: Op) EmitError!bool {
+        if (e.constValid(o.a)) return false;
+        const pa = e.pinReg(o.a);
+        const b_const = e.constValid(o.b);
+        const c_const = e.constValid(o.c);
+        const pb: ?u8 = if (b_const or o.b == ops.zr) null else e.pinReg(o.b);
+        const pc: ?u8 = if (c_const or o.c == ops.zr) null else e.pinReg(o.c);
+        // Helper: emit the explicit (non-RDX) operand.
+        const src = struct {
+            fn regOrMem(em: *Emitter, dhi: u8, dlo: u8, slot: u8, pinned: ?u8, is_const: bool, scratch: u8) EmitError!bool {
+                if (is_const) {
+                    try em.loadSlot(scratch, slot, false);
+                    try em.mulxReg(dhi, dlo, scratch, true);
+                    return true;
+                }
+                if (slot == ops.zr) {
+                    try em.movImm32(scratch, 0);
+                    try em.mulxReg(dhi, dlo, scratch, true);
+                    return true;
+                }
+                if (pinned) |pr| {
+                    try em.mulxReg(dhi, dlo, pr, true);
+                } else {
+                    try em.mulxMem(dhi, dlo, RDI, @as(i32, slot) * 8, true);
+                }
+                return true;
+            }
+        };
+        if (pa) |dst| {
+            if (dst == RDX) {
+                // Destination overwrites RDX; old pinned RDX value is the
+                // destination slot itself (or RDX is free), so no save.
+                if (pb != null and pb.? == RDX) {
+                    if (c_const) {
+                        try e.loadSlot(RAX, o.c, false);
+                        try e.mulxReg(RDX, RCX, RAX, true);
+                    } else if (pc) |p| {
+                        try e.mulxReg(RDX, RCX, p, true);
+                    } else {
+                        try e.mulxMem(RDX, RCX, RDI, @as(i32, o.c) * 8, true);
+                    }
+                    return true;
+                }
+                if (pc != null and pc.? == RDX) {
+                    if (b_const) {
+                        try e.loadSlot(RAX, o.b, false);
+                        try e.mulxReg(RDX, RCX, RAX, true);
+                    } else if (pb) |p| {
+                        try e.mulxReg(RDX, RCX, p, true);
+                    } else {
+                        try e.mulxMem(RDX, RCX, RDI, @as(i32, o.b) * 8, true);
+                    }
+                    return true;
+                }
+                try e.loadSlot(RDX, o.b, false);
+                if (c_const) {
+                    try e.loadSlot(RAX, o.c, false);
+                    try e.mulxReg(RDX, RCX, RAX, true);
+                } else if (pc) |p| {
+                    try e.mulxReg(RDX, RCX, p, true);
+                } else {
+                    try e.mulxMem(RDX, RCX, RDI, @as(i32, o.c) * 8, true);
+                }
+                return true;
+            }
+            if (pb != null and pb.? == RDX) {
+                // b is already in RDX; keep it intact.
+                _ = try src.regOrMem(e, dst, RCX, o.c, pc, c_const, RAX);
+                return true;
+            }
+            if (pc != null and pc.? == RDX) {
+                _ = try src.regOrMem(e, dst, RCX, o.b, pb, b_const, RAX);
+                return true;
+            }
+            // Neither operand is in RDX: save old RDX in RAX, compute, restore.
+            if (c_const) return false;
+            try e.movRR(RAX, RDX, true);
+            try e.loadSlot(RDX, o.b, false);
+            if (pc) |p| {
+                try e.mulxReg(dst, RCX, p, true);
+            } else {
+                try e.mulxMem(dst, RCX, RDI, @as(i32, o.c) * 8, true);
+            }
+            try e.movRR(RDX, RAX, true);
+            return true;
+        }
+        // Unpinned destination: high part into RCX then store.
+        if (pb != null and pb.? == RDX) {
+            if (c_const) return false;
+            if (pc) |p| {
+                try e.mulxReg(RCX, RAX, p, true);
+            } else {
+                try e.mulxMem(RCX, RAX, RDI, @as(i32, o.c) * 8, true);
+            }
+            try e.storeSlot(o.a, RCX);
+            return true;
+        }
+        if (pc != null and pc.? == RDX) {
+            if (b_const) return false;
+            if (pb) |p| {
+                try e.mulxReg(RCX, RAX, p, true);
+            } else {
+                try e.mulxMem(RCX, RAX, RDI, @as(i32, o.b) * 8, true);
+            }
+            try e.storeSlot(o.a, RCX);
+            return true;
+        }
+        if (c_const) return false;
+        try e.movRR(RAX, RDX, true);
+        try e.loadSlot(RDX, o.b, false);
+        if (pc) |p| {
+            try e.mulxReg(RCX, RDX, p, true);
+        } else {
+            try e.mulxMem(RCX, RDX, RDI, @as(i32, o.c) * 8, true);
+        }
+        try e.storeSlot(o.a, RCX);
+        try e.movRR(RDX, RAX, true);
+        return true;
+    }
     fn shiftImm(e: *Emitter, ext: u8, dst: u8, imm: u8, w64: bool) EmitError!void {
         try e.rex(w64, 0, 0, dst);
         try e.byte(0xc1);
         try e.modrmRR(ext, dst);
         try e.byte(imm);
+    }
+    fn shiftFlagless(e: *Emitter, ext: u8, dst: u8, src: u8, imm: u8, w64: bool) EmitError!void {
+        if (imm == 0) {
+            if (dst != src) try e.movRR(dst, src, w64);
+            return;
+        }
+        if (e.rcx_pinned) try e.savePinnedRcx();
+        try e.movImm32(RCX, imm);
+        const pp: u8 = if (ext == 4) 1 else if (ext == 5) 3 else 2;
+        const b1: u8 = (if (dst < 8) @as(u8, 0x80) else 0) | 0x40 | (if (src < 8) @as(u8, 0x20) else 0) | 0x02;
+        const vv: u8 = @truncate((~RCX) & 0xf);
+        const b2: u8 = (if (w64) @as(u8, 0x80) else 0) | (vv << 3) | pp;
+        try e.bytes(&.{ 0xc4, b1, b2, 0xf7 });
+        try e.modrmRR(dst, src);
+        if (e.rcx_pinned) try e.restorePinnedRcx();
+    }
+    fn leaSumDispW(e: *Emitter, dst: u8, base: u8, index: u8, disp: i32, w64: bool) EmitError!void {
+        try e.rex(w64, dst, index, base);
+        try e.byte(0x8d);
+        const bl = base & 7;
+        const mod: u8 = if (disp == 0 and bl != 4 and bl != 5) 0 else if (disp >= -128 and disp <= 127) 1 else 2;
+        try e.byte((mod << 6) | ((dst & 7) << 3) | 4);
+        try e.byte(((index & 7) << 3) | bl);
+        if (mod == 1) {
+            try e.byte(@bitCast(@as(i8, @intCast(disp))));
+        } else if (mod == 2) {
+            try e.u32v(@bitCast(disp));
+        }
     }
     fn shiftCL(e: *Emitter, ext: u8, dst: u8, w64: bool) EmitError!void {
         try e.rex(w64, 0, 0, dst);
@@ -354,14 +550,37 @@ const Emitter = struct {
                     try e.byte(0x69);
                     try e.modrmRR(dst, dst);
                     try e.u32v(@bitCast(imm32));
+                } else if (dst == RCX and e.rcx_pinned) {
+                    try e.movImm64(RAX, cv);
+                    try e.imulRR(dst, RAX, true);
                 } else {
+                    if (e.rcx_pinned) try e.savePinnedRcx();
                     try e.movImm64(RCX, cv);
                     try e.imulRR(dst, RCX, true);
+                    if (e.rcx_pinned) try e.restorePinnedRcx();
                 }
             }
             return;
         }
         try e.imulDstSlotW(dst, slot, w64);
+    }
+    fn mulImmSlot(e: *Emitter, dst: u8, slot: u8, imm32: i32, w32: bool, w64: bool) EmitError!void {
+        if (slot == ops.zr) {
+            try e.movImm32(dst, 0);
+            return;
+        }
+        if (e.constValid(slot)) {
+            const cv = e.const_val[slot];
+            if (w32) {
+                const p: u32 = @as(u32, @truncate(cv)) *% @as(u32, @bitCast(imm32));
+                try e.movImm32(dst, p);
+            } else {
+                const prod: u64 = cv *% @as(u64, @bitCast(@as(i64, imm32)));
+                try e.emitImmToReg(dst, prod);
+            }
+            return;
+        }
+        try e.imul3Slot(dst, slot, imm32, w64);
     }
     /// dst = dst +/- guest_slot (const, pinned, memory, or XZR).
     fn addDstSlot(e: *Emitter, dst: u8, slot: u8, sub: bool, w32: bool) EmitError!void {
@@ -433,9 +652,11 @@ const Emitter = struct {
         if (index != RSP) return e.leaSIB(dst, base, index, scale, w64);
         if (scale == 0 and base != RSP) return e.leaSIB(dst, index, base, 0, w64);
         const tmp: u8 = if (dst != RAX and base != RAX) RAX else if (dst != RCX and base != RCX) RCX else return error.UnsupportedOp;
+        if (tmp == RCX and e.rcx_pinned) try e.savePinnedRcx();
         try e.movRR(tmp, RSP, w64);
         if (scale != 0) try e.shiftImm(4, tmp, @as(u8, scale), w64);
         try e.leaSIB(dst, base, tmp, 0, w64);
+        if (tmp == RCX and e.rcx_pinned) try e.restorePinnedRcx();
     }
     /// dst = src(slot or pin) * imm32; w64 false writes the 32-bit result
     /// (zero-extending dst).
@@ -566,7 +787,7 @@ const Emitter = struct {
             else => e.clearConst(o.a),
         }
     }
-    const pin_regs = [14]u8{ RSI, RDX, R11, RBP, R15, R12, RBX, R10, R9, R13, R14, RDI, R8, RSP };
+    const pin_regs = [15]u8{ RSI, RDX, R11, RBP, R15, R12, RBX, R10, R9, R13, R14, RDI, R8, RSP, RCX };
 
     fn pinIndex(e: *Emitter, slot: u8) ?usize {
         var i: u8 = 0;
@@ -600,10 +821,69 @@ const Emitter = struct {
         try e.modrmRR(4, reg);
         try e.byte(imm);
     }
+    fn cmovMem(e: *Emitter, dst: u8, base: u8, disp: i32, cc: u8, w64: bool) EmitError!void {
+        try e.rex(w64, dst, 0, base);
+        try e.bytes(&.{ 0x0f, 0x40 + (cc & 0x0f) });
+        try e.memModrm(dst, base, disp);
+    }
     fn loadSlotOrZr(e: *Emitter, dst: u8, slot: u8, w32: bool) EmitError!void {
         if (slot == ops.zr) {
             try e.movImm32(dst, 0);
         } else try e.loadSlot(dst, slot, w32);
+    }
+    fn loadSlotExt32(e: *Emitter, dst: u8, slot: u8, signed: bool) EmitError!void {
+        if (slot == ops.zr) {
+            try e.movImm32(dst, 0);
+            return;
+        }
+        if (e.constValid(slot)) {
+            const v = e.const_val[slot];
+            if (signed) {
+                const s32: i32 = @bitCast(@as(u32, @truncate(v)));
+                try e.emitImmToReg(dst, @bitCast(@as(i64, s32)));
+            } else {
+                try e.movImm32(dst, @truncate(v));
+            }
+            return;
+        }
+        if (e.pinIndex(slot)) |i| {
+            const ps = pin_regs[i];
+            if (signed) {
+                try e.rex(true, dst, 0, ps);
+                try e.byte(0x63);
+                try e.modrmRR(dst, ps);
+            } else {
+                try e.movRR(dst, ps, false);
+            }
+            return;
+        }
+        if (signed) {
+            try e.rex(true, dst, 0, RDI);
+            try e.byte(0x63);
+            try e.memModrm(dst, RDI, @as(i32, slot) * 8);
+        } else {
+            try e.rex(false, dst, 0, RDI);
+            try e.byte(0x8b);
+            try e.memModrm(dst, RDI, @as(i32, slot) * 8);
+        }
+    }
+    fn addSlotImm(e: *Emitter, slot: u8, imm: u64) EmitError!void {
+        if (imm == 0) return;
+        const s32: i32 = @bitCast(@as(u32, @truncate(imm)));
+        const sext: u64 = @bitCast(@as(i64, s32));
+        if (!e.constValid(slot)) {
+            if (e.pinReg(slot)) |pr| {
+                try e.addImm64(pr, imm);
+                return;
+            }
+            if (imm == sext and slot != ops.zr) {
+                try e.addMemImm64(RDI, @as(i32, slot) * 8, s32);
+                return;
+            }
+        }
+        try e.loadSlot(RAX, slot, false);
+        try e.addImm64(RAX, imm);
+        try e.storeSlot(slot, RAX);
     }
     fn rawLoadSlot(e: *Emitter, dst: u8, slot: u8) EmitError!void {
         try e.rex(true, dst, 0, RDI);
@@ -918,12 +1198,12 @@ const Emitter = struct {
     }
     fn addPatch(e: *Emitter, rel: usize, imm: u64, code: u32) EmitError!void {
         if (e.npatch >= e.patches.len) return error.BufferTooSmall;
-        e.patches[e.npatch] = .{ .rel_pos = rel, .imm = imm, .code = code };
+        e.patches[e.npatch] = .{ .rel_pos = rel, .imm = imm, .code = code, .xmm_flags = e.mem_suspend_flags };
         e.npatch += 1;
     }
     fn addEdgePatch(e: *Emitter, rel: usize, imm: u64, code: u32, entry: u64, refund: i64) EmitError!void {
         if (e.npatch >= e.patches.len) return error.BufferTooSmall;
-        e.patches[e.npatch] = .{ .rel_pos = rel, .imm = imm, .code = code, .entry = entry, .refund = refund };
+        e.patches[e.npatch] = .{ .rel_pos = rel, .imm = imm, .code = code, .entry = entry, .refund = refund, .xmm_flags = e.mem_suspend_flags };
         e.npatch += 1;
     }
     fn ret(e: *Emitter) EmitError!void {
@@ -937,7 +1217,7 @@ const Emitter = struct {
         try e.rex(false, 0, 0, reg);
         try e.byte(0x58 + (reg & 7));
     }
-    fn epilogue(e: *Emitter) EmitError!void {
+    fn epilogueEx(e: *Emitter) EmitError!void {
         if (e.chain) {
             if (e.pin_has_rsp) {
                 if (e.rip_rt) {
@@ -972,11 +1252,14 @@ const Emitter = struct {
         }
         try e.ret();
     }
+    fn epilogue(e: *Emitter) EmitError!void {
+        try e.epilogueEx();
+    }
     fn exitImmNoSpill(e: *Emitter, imm: u64, code: u32) EmitError!void {
         try e.movImm64(RAX, imm);
         try e.storeSlot(32, RAX);
         try e.movImm32(RAX, code);
-        try e.epilogue();
+        try e.epilogueEx();
     }
     fn exitImm(e: *Emitter, imm: u64, code: u32) EmitError!void {
         try e.spillPins();
@@ -1152,7 +1435,7 @@ const Emitter = struct {
         // Initialize the read and write page caches from the guest stack
         // pointer. Missing translations are represented by an invalid page
         // base sentinel; the first access's slow path fills them correctly.
-        if (e.has_mem) try e.emitCacheInitShared();
+        if (e.has_mem and (e.use_cache or e.spec_mode or e.host_ptr_mode)) try e.emitCacheInitShared();
     }
     /// Initialize the shared read/write translation cache from the guest
     /// stack pointer, only when both TLBs map the page to the same host
@@ -1246,7 +1529,7 @@ const Emitter = struct {
         try e.shiftImm(5, RCX, 2, true);
         try e.movImm64(RSI, 0x9e37_79b9_7f4a_7c15);
         try e.imulRR(RCX, RSI, true);
-        try e.shiftImm(5, RCX, 48, true);
+        try e.shiftImm(5, RCX, 50, true);
         try e.rex(true, RCX, 0, RCX);
         try e.byte(0x69);
         try e.modrmRR(RCX, RCX);
@@ -1332,14 +1615,18 @@ const Emitter = struct {
     }
     /// Cold stub tail: optional side-exit refund, then either chained edge or
     /// plain fallback exit.
-    fn emitEdgeStub(e: *Emitter, target_pc: u64, code: u32, entry: u64, refund: i64, snap_idx: u16, no_spill: bool, flush_native: bool, saved_flags_rax: bool) EmitError!void {
+    fn emitEdgeStub(e: *Emitter, target_pc: u64, code: u32, entry: u64, refund: i64, snap_idx: u16, no_spill: bool, flush_native: bool, saved_flags_rax: bool, xmm_flags: bool) EmitError!void {
+        if (xmm_flags) {
+            try e.restoreFlagsXmm15();
+            try e.materializeNzcvLive();
+        }
         if (saved_flags_rax) {
             try e.materializeNzcvPackedRax();
         } else if (flush_native) {
             try e.materializeNzcvLive();
         }
         if (no_spill) {
-            if (code >= exit_handback_base) {
+            if (code >= exit_handback_base or code == 5) {
                 try e.movImm64(RCX, e.start_pc);
                 if (e.rip_rt) {
                     try e.storeRip64(Emitter.last_pc_off, RCX);
@@ -1361,7 +1648,7 @@ const Emitter = struct {
                 try e.storeSlot(32, RAX);
             }
             try e.movImm32(RAX, code);
-            try e.epilogue();
+            try e.epilogueEx();
             return;
         }
         try e.emitSnapStores(snap_idx);
@@ -1394,9 +1681,14 @@ const Emitter = struct {
         const sext: u64 = @bitCast(@as(i64, s32));
         if (imm == sext) {
             try e.aluRI(0, dst, s32, true);
+        } else if (dst == RCX and e.rcx_pinned) {
+            try e.movImm64(RAX, imm);
+            try e.aluRR(0x01, dst, RAX, true);
         } else {
+            if (e.rcx_pinned) try e.savePinnedRcx();
             try e.movImm64(RCX, imm);
             try e.aluRR(0x01, dst, RCX, true);
+            if (e.rcx_pinned) try e.restorePinnedRcx();
         }
     }
     fn rawStoreSlot32(e: *Emitter, slot: u8, src: u8) EmitError!void {
@@ -1440,11 +1732,13 @@ const Emitter = struct {
         try e.byte(0x58 + (flags & 7)); // pop flags
     }
     fn materializeNzcvFromEax(e: *Emitter) EmitError!void {
+        if (e.rcx_pinned) try e.savePinnedRcx();
         try e.movImm32(RCX, 0xc101);
         try e.bytes(&.{ 0xc4, 0xe2, 0x7a, 0xf5, 0xc1 }); // pext eax,eax,ecx
         try e.aluRI(6, RAX, 2, false); // xor eax,2: CF=!C -> C
         try e.shiftImm(4, RAX, 28, false);
         try e.rawStoreSlot32(33, RAX);
+        if (e.rcx_pinned) try e.restorePinnedRcx();
     }
     fn materializeNzcvLive(e: *Emitter) EmitError!void {
         if (have_bmi2) {
@@ -1478,12 +1772,103 @@ const Emitter = struct {
         const z = (nzcv >> 2) & 1;
         const cy = (nzcv >> 1) & 1;
         const v = nzcv & 1;
-        const eflags: u32 = (@as(u32, n) << 7) | (@as(u32, z) << 6) | (@as(u32, cy ^ 1)) | (@as(u32, v) << 11) | 2;
-        try e.byte(0x68); // push imm32
-        try e.u32v(eflags);
-        try e.byte(0x9d); // popfq
+        // AH = SF ZF x x x x 1 CF with host CF = !ARM_C; AL bit0 = OF.
+        const ah: u32 = (@as(u32, n) << 7) | (@as(u32, z) << 6) | 2 | (@as(u32, cy ^ 1));
+        try e.movImm32(RAX, (ah << 8) | @as(u32, v));
+        try e.bytes(&.{ 0x04, 0x7f }); // add al,0x7f -> OF from bit0
+        try e.byte(0x9e); // sahf (leaves OF)
+    }
+    fn ccmpImm32(w32: bool, v: u64) ?i32 {
+        const s32: i32 = @bitCast(@as(u32, @truncate(v)));
+        if (w32) return s32;
+        const sext: u64 = @bitCast(@as(i64, s32));
+        if (v == sext) return s32;
+        return null;
+    }
+    /// Try to lower a CCMP subtraction directly to a single x86 CMP when one
+    /// operand is pinned/constant/memory. Internal CF (borrow) matches x86 CF.
+    fn tryEmitCcmpCmp(e: *Emitter, o: Op, w32: bool, imm5: u64) EmitError!bool {
+        const w64 = !w32;
+        const bslot = o.b;
+        // c is added to imm5; only the immediate-form (c == zr) folds into
+        // a single immediate operand here.
+        if (imm5 != 0 and o.c != ops.zr) return false;
+        const cslot = o.c;
+        const cimm: u64 = if (o.c == ops.zr) imm5 else 0;
+        const c_is_imm = cslot == ops.zr;
+        // Classify b.
+        const b_zero = bslot == ops.zr;
+        const b_const = !b_zero and e.constValid(bslot);
+        const b_pin: ?u8 = if (!b_zero and !b_const) e.pinReg(bslot) else null;
+        // Classify c.
+        const c_zero = c_is_imm and cimm == 0;
+        const c_const = c_is_imm or (!c_is_imm and e.constValid(cslot));
+        const cval: u64 = if (c_is_imm) cimm else if (e.constValid(cslot)) e.const_val[cslot] else 0;
+        const c_pin: ?u8 = if (!c_const) e.pinReg(cslot) else null;
+        if (b_zero and c_zero) {
+            try e.aluRR(0x31, RAX, RAX, w64); // xor: 0 - 0 flags (CF=0)
+            return true;
+        }
+        if (c_const) {
+            const ic = ccmpImm32(w32, cval) orelse return false;
+            if (b_pin) |bp| {
+                try e.aluRI(7, bp, ic, w64);
+                return true;
+            }
+            if (b_const) {
+                const bv = e.const_val[bslot];
+                const ib = ccmpImm32(w32, bv) orelse return false;
+                // Need flags of bv - cval: materialize bv - cval? flags differ
+                // from result value only via carry/overflow, so fall back.
+                _ = ib;
+                return false;
+            }
+            // b is memory (including cslide? bslot memory)
+            if (!b_zero) {
+                try e.aluMemImm(7, RDI, @as(i32, bslot) * 8, ic, w64);
+                return true;
+            }
+            return false;
+        }
+        if (b_const) {
+            // materialize b into RAX (doesn't affect later cmp flags)
+            const bv = e.const_val[bslot];
+            try e.emitImmToReg(RAX, if (w32) @as(u64, @truncate(bv)) else bv);
+            if (c_pin) |cp| {
+                try e.aluRR(0x39, RAX, cp, w64);
+                return true;
+            }
+            try e.aluRegMem(0x3b, RAX, RDI, @as(i32, cslot) * 8, w64);
+            return true;
+        }
+        if (b_zero) {
+            try e.loadSlotOrZr(RAX, cslot, w32);
+            try e.unary(3, RAX, w64); // neg sets flags of 0 - c
+            return true;
+        }
+        if (b_pin) |bp| {
+            if (c_pin) |cp| {
+                try e.aluRR(0x39, bp, cp, w64);
+            } else {
+                try e.aluRegMem(0x3b, bp, RDI, @as(i32, cslot) * 8, w64);
+            }
+            return true;
+        }
+        if (c_pin) |cp| {
+            try e.aluMemReg(0x39, RDI, @as(i32, bslot) * 8, cp, w64);
+            return true;
+        }
+        // Both in memory/other: load b then compare against c memory.
+        if (bslot == cslot) {
+            try e.aluRR(0x31, RAX, RAX, w64);
+            return true;
+        }
+        try e.loadSlot(RAX, bslot, w32);
+        try e.aluRegMem(0x3b, RAX, RDI, @as(i32, cslot) * 8, w64);
+        return true;
     }
     fn emitCcmpCompute(e: *Emitter, o: Op, w32: bool, sub: bool, imm5: u64) EmitError!void {
+        if (sub and try e.tryEmitCcmpCmp(o, w32, imm5)) return;
         try e.loadSlotOrZr(RAX, o.b, w32);
         if (w32) try e.shiftImm(4, RAX, 32, true);
         try e.loadSlotOrZr(RCX, o.c, w32);
@@ -1501,16 +1886,17 @@ const Emitter = struct {
     /// TLB check: r10 = va, base_reg = table pointer -> on hit r10 = host
     /// address and rcx = add bias; on miss jump to a cold stub exiting with
     /// 0x100+op_index. Clobbers rax, rcx. Preserves r8, r9, r10-before.
-    fn tlbCheck(e: *Emitter, base_reg: u8, size: u8) EmitError!void {
+    fn tlbCheck(e: *Emitter, base_reg: u8, size: u8, add_host: bool) EmitError!void {
+        // VA is in R8; base_reg holds the TLB table pointer.
         const hb_code: u32 = exit_handback_base + @as(u32, @intCast(e.op_index));
-        try e.movRR(RAX, R10, false); // eax = va low32
+        try e.movRR(RAX, R8, false); // eax = va low32
         try e.shiftImm(5, RAX, 8, false);
         try e.aluRI(4, RAX, @intCast(dtlb_mask << 4), false);
         if (size == 1) {
-            try e.movRR(RCX, R10, true);
+            try e.movRR(RCX, R8, true);
             try e.shiftImm(5, RCX, 12, true);
         } else {
-            try e.leaRegBaseDisp(RCX, R10, @intCast(size - 1));
+            try e.leaRegBaseDisp(RCX, R8, @intCast(size - 1));
             try e.shiftImm(5, RCX, 12, true);
         }
         try e.sibMem(0x3b, RCX, base_reg, 0, true); // cmp rcx, [base + rax]
@@ -1518,122 +1904,174 @@ const Emitter = struct {
         try e.addPatch(rel, e.op_pc, hb_code);
         if (e.chain) e.patches[e.npatch - 1].const_snap = try e.makeConstSnap();
         try e.sibMem(0x8b, RCX, base_reg, 8, true); // mov rcx, [base+rax+8]
-        try e.aluRR(0x01, R10, RCX, true); // r10 = host addr
+        if (add_host) try e.aluRR(0x01, R8, RCX, true); // r8 = host addr
     }
     /// Data address translation with separate read/write page caches:
     /// r14/r13 = read page base/bias, r12/rbx = write page base/bias.
     /// Hit path: 5 instructions; on a miss falls through to the full TLB
     /// check and refreshes the matching cache.
-    fn memCheck(e: *Emitter, is_write: bool, size: u8) EmitError!void {
+    fn memCheck(e: *Emitter, is_write: bool, size: u8, leave_va: bool) EmitError!void {
+        // Address/VA is in R8; R9 is scratch for TLB pointers. R10 may be a pin.
         if (!e.use_cache) {
-            if (e.rip_rt) {
-                try e.loadRip64(R8, if (is_write) tlb_w_off else tlb_r_off);
+            if (e.hoist_tlb) {
+                try e.tlbCheck(if (is_write) R14 else R13, size, true);
             } else {
-                try e.movImm64(R8, e.rt_addr);
-                try e.loadMem64(R8, R8, if (is_write) tlb_w_off else tlb_r_off);
+                if (e.rip_rt) {
+                    try e.loadRip64(R9, if (is_write) tlb_w_off else tlb_r_off);
+                } else {
+                    try e.movImm64(R9, e.rt_addr);
+                    try e.loadMem64(R9, R9, if (is_write) tlb_w_off else tlb_r_off);
+                }
+                try e.tlbCheck(R9, size, true);
             }
-            try e.tlbCheck(R8, size);
             return;
         }
-        try e.leaSum(RCX, R10, R14); // va - page_base (r14 = -page_base)
+        try e.leaSum(RCX, R8, R14); // va - page_base (r14 = -page_base)
         try e.aluRI(7, RCX, @intCast(4096 - @as(u32, size)), true); // cmp rcx, limit
         const rfast = try e.jcc(0x86); // jbe fast
         // Slow path: full check for the requested TLB, then install the
         // shared cache only if the other TLB maps the same page identically.
-        try e.movRR(R9, R10, true); // save va
         if (e.rip_rt) {
-            try e.loadRip64(R8, if (is_write) tlb_w_off else tlb_r_off);
+            try e.loadRip64(R9, if (is_write) tlb_w_off else tlb_r_off);
         } else {
-            try e.movImm64(R8, e.rt_addr);
-            try e.loadMem64(R8, R8, if (is_write) tlb_w_off else tlb_r_off);
+            try e.movImm64(R9, e.rt_addr);
+            try e.loadMem64(R9, R9, if (is_write) tlb_w_off else tlb_r_off);
         }
-        try e.tlbCheck(R8, size); // r10 = host, rcx = bias, rax = index
+        try e.tlbCheck(R9, size, !leave_va); // rcx = bias, rax = index
         try e.byte(0x51); // push rcx (bias)
         if (e.rip_rt) {
-            try e.loadRip64(R8, if (is_write) tlb_r_off else tlb_w_off);
+            try e.loadRip64(R9, if (is_write) tlb_r_off else tlb_w_off);
         } else {
-            try e.movImm64(R8, e.rt_addr);
-            try e.loadMem64(R8, R8, if (is_write) tlb_r_off else tlb_w_off);
+            try e.movImm64(R9, e.rt_addr);
+            try e.loadMem64(R9, R9, if (is_write) tlb_r_off else tlb_w_off);
         }
-        try e.movRR(RCX, R9, true);
+        try e.movRR(RCX, R8, true);
         try e.shiftImm(5, RCX, 12, true);
-        try e.sibMem(0x3b, RCX, R8, 0, true);
+        try e.sibMem(0x3b, RCX, R9, 0, true);
         const rbad1 = try e.jcc(0x85);
-        try e.sibMem(0x8b, RCX, R8, 8, true); // other add
+        try e.sibMem(0x8b, RCX, R9, 8, true); // other add
         try e.byte(0x58); // pop rax (bias)
         try e.aluRR(0x39, RCX, RAX, true); // cmp other add, bias
         const rbad2 = try e.jcc(0x85);
         try e.movRR(R13, RAX, true);
-        try e.movRR(R14, R9, true);
+        try e.movRR(R14, R8, true);
         try e.aluRI(4, R14, @bitCast(@as(i32, -4096)), true);
         try e.unary(3, R14, true);
         const rdone = try e.jmpRel32();
         e.patchRelTo(rbad1, e.pos);
-        try e.byte(0x58); // pop rax
+        try e.byte(0x58); // pop rax (bias)
         e.patchRelTo(rbad2, e.pos);
+        if (leave_va) try e.movRR(R13, RAX, true);
         try e.movImm64(R14, 0x8000_0000_0000_0000);
         const rdone2 = try e.jmpRel32();
         e.patchRelTo(rfast, e.pos);
-        try e.aluRR(0x01, R10, R13, true); // host = va + bias
+        if (!leave_va) try e.aluRR(0x01, R8, R13, true); // host = va + bias
         const after_fast = e.pos;
         e.patchRelTo(rdone, after_fast);
         e.patchRelTo(rdone2, after_fast);
     }
+    /// Fused address computation and translation check for a pinned base
+    /// register plus constant offset. On completion R13 holds the page bias
+    /// (fast path hits [base+R13+disp] directly).
     /// Fused address computation and translation check for a pinned base
     /// register plus constant offset: r10 = host address on completion.
     fn memAddrPinned(e: *Emitter, base: u8, disp: i32, is_write: bool, size: u8) EmitError!void {
         try e.leaSumDisp(RCX, base, R14, disp);
         try e.aluRI(7, RCX, @intCast(4096 - @as(u32, size)), true);
         const rfast = try e.jcc(0x86);
-        try e.leaRegBaseDisp(R10, base, disp);
-        try e.movRR(R9, R10, true);
+        try e.leaRegBaseDisp(R8, base, disp);
         if (e.rip_rt) {
-            try e.loadRip64(R8, if (is_write) tlb_w_off else tlb_r_off);
+            try e.loadRip64(R9, if (is_write) tlb_w_off else tlb_r_off);
         } else {
-            try e.movImm64(R8, e.rt_addr);
-            try e.loadMem64(R8, R8, if (is_write) tlb_w_off else tlb_r_off);
+            try e.movImm64(R9, e.rt_addr);
+            try e.loadMem64(R9, R9, if (is_write) tlb_w_off else tlb_r_off);
         }
-        try e.tlbCheck(R8, size);
+        try e.tlbCheck(R9, size, false);
         try e.byte(0x51); // push rcx (bias)
         if (e.rip_rt) {
-            try e.loadRip64(R8, if (is_write) tlb_r_off else tlb_w_off);
+            try e.loadRip64(R9, if (is_write) tlb_r_off else tlb_w_off);
         } else {
-            try e.movImm64(R8, e.rt_addr);
-            try e.loadMem64(R8, R8, if (is_write) tlb_r_off else tlb_w_off);
+            try e.movImm64(R9, e.rt_addr);
+            try e.loadMem64(R9, R9, if (is_write) tlb_r_off else tlb_w_off);
         }
-        try e.movRR(RCX, R9, true);
+        try e.movRR(RCX, R8, true);
         try e.shiftImm(5, RCX, 12, true);
-        try e.sibMem(0x3b, RCX, R8, 0, true);
+        try e.sibMem(0x3b, RCX, R9, 0, true);
         const rbad1 = try e.jcc(0x85);
-        try e.sibMem(0x8b, RCX, R8, 8, true);
+        try e.sibMem(0x8b, RCX, R9, 8, true);
         try e.byte(0x58); // pop rax
         try e.aluRR(0x39, RCX, RAX, true);
         const rbad2 = try e.jcc(0x85);
         try e.movRR(R13, RAX, true);
-        try e.movRR(R14, R9, true);
+        try e.movRR(R14, R8, true);
         try e.aluRI(4, R14, @bitCast(@as(i32, -4096)), true);
         try e.unary(3, R14, true);
         const rdone = try e.jmpRel32();
         e.patchRelTo(rbad1, e.pos);
-        try e.byte(0x58);
+        try e.byte(0x58); // pop rax
         e.patchRelTo(rbad2, e.pos);
+        try e.movRR(R13, RAX, true);
         try e.movImm64(R14, 0x8000_0000_0000_0000);
         const rdone2 = try e.jmpRel32();
         e.patchRelTo(rfast, e.pos);
-        try e.leaSumDisp(R10, base, R13, disp);
         const after_fast = e.pos;
         e.patchRelTo(rdone, after_fast);
         e.patchRelTo(rdone2, after_fast);
     }
     fn op2ToReg(e: *Emitter, reg: u8, slot_c: u8, s1: u8, s2: u8, mask: u64) EmitError!void {
+        if (slot_c == ops.zr) {
+            try e.movImm32(reg, 0);
+            return;
+        }
+        if (s2 == 0 and mask == std.math.maxInt(u64) and s1 < 64) {
+            try e.loadSlot(reg, slot_c, false);
+            if (s1 != 0) {
+                if (e.fl_native and have_bmi2) try e.shiftFlagless(4, reg, reg, s1, true) else try e.shiftImm(4, reg, s1, true);
+            }
+            return;
+        }
+        if (s1 == 32 and s2 > 0 and s2 <= 32) {
+            const k: u8 = 32 - s2;
+            if (mask == std.math.maxInt(u64)) {
+                try e.loadSlotExt32(reg, slot_c, true);
+                if (k != 0) {
+                    if (e.fl_native and have_bmi2) try e.shiftFlagless(4, reg, reg, k, true) else try e.shiftImm(4, reg, k, true);
+                }
+                return;
+            }
+            const umask: u64 = @as(u64, 0xffff_ffff) << @intCast(k);
+            if (mask == umask) {
+                try e.loadSlotExt32(reg, slot_c, false);
+                if (k != 0) {
+                    if (e.fl_native and have_bmi2) try e.shiftFlagless(4, reg, reg, k, true) else try e.shiftImm(4, reg, k, true);
+                }
+                return;
+            }
+        }
         try e.loadSlot(reg, slot_c, false);
-        if (s1 != 0) try e.shiftImm(4, reg, s1, true);
-        if (s2 != 0) try e.shiftImm(7, reg, s2, true);
+        if (s1 != 0) {
+            if (e.fl_native and have_bmi2) try e.shiftFlagless(4, reg, reg, s1, true) else try e.shiftImm(4, reg, s1, true);
+        }
+        if (s2 != 0) {
+            const asr = mask == std.math.maxInt(u64);
+            if (e.fl_native and have_bmi2) {
+                try e.shiftFlagless(if (asr) 7 else 5, reg, reg, s2, true);
+                if (!asr) {
+                    const sh6: u6 = if (s2 >= 64) 63 else @intCast(s2);
+                    const lsr_mask: u64 = if (s2 >= 64) 0 else @as(u64, std.math.maxInt(u64)) >> sh6;
+                    if (mask == lsr_mask) return;
+                }
+            } else {
+                try e.shiftImm(7, reg, s2, true);
+            }
+        }
         if (mask != std.math.maxInt(u64)) {
+            if (e.fl_native) try e.flushFlags();
             try e.movImm64(RCX, mask);
             try e.aluRR(0x21, reg, RCX, true);
         }
     }
+
     fn widthOf(h: H) EmitError!u8 {
         return switch (h) {
             .ldr8_i, .ldr8_w, .ldr8_r, .str8_i, .str8_w, .str8_r => 1,
@@ -1690,9 +2128,14 @@ const Emitter = struct {
             const s: i64 = @bitCast(imm);
             if (s >= std.math.minInt(i32) and s <= std.math.maxInt(i32)) {
                 try e.aluRI(ext, dst, @intCast(s), true);
+            } else if (dst == RCX and e.rcx_pinned) {
+                try e.movImm64(RAX, imm);
+                try e.aluRR(opc_rr, dst, RAX, true);
             } else {
+                if (e.rcx_pinned) try e.savePinnedRcx();
                 try e.movImm64(RCX, imm);
                 try e.aluRR(opc_rr, dst, RCX, true);
+                if (e.rcx_pinned) try e.restorePinnedRcx();
             }
         }
     }
@@ -1701,12 +2144,13 @@ const Emitter = struct {
     }
 
     fn emitLoopBack(e: *Emitter) EmitError!void {
+        try e.emitLoopBackEx(true);
+    }
+    fn emitLoopBackEx(e: *Emitter, emit_jmp: bool) EmitError!void {
         if (e.fl_native and e.loop_flags_dead) {
-            // Save packed flags in RAX for the underflow stub, then do the
-            // budget check without materializing flags on the hot path.
+            // Guest flags are dead at the loop header, so skip packing them
+            // on the hot path; the budget-exit path does not need NZCV.
             if (!e.rip_rt) try e.movImm64(RCX, e.rt_addr);
-            try e.byte(0x9f); // lahf (no flag change)
-            try e.bytes(&.{ 0x0f, 0x90, 0xc0 }); // seto al
             if (e.rip_rt) {
                 try e.subRipImm64(left_off, @intCast(e.ninsn));
             } else {
@@ -1714,7 +2158,6 @@ const Emitter = struct {
             }
             const rj = try e.jcc(0x88);
             try e.addEdgePatch(rj, e.start_pc, 3, 0, @intCast(e.ninsn));
-            e.patches[e.npatch - 1].saved_flags_rax = true;
             e.fl_native = false;
         } else {
             try e.flushFlags();
@@ -1751,8 +2194,8 @@ const Emitter = struct {
             // Overlap slots present in both maps: move register-to-register
             // where possible instead of spill+reload.
             var cur = e.pin_slots;
-            var done = [_]bool{false} ** 14;
-            for (0..14) |ti| {
+            var done = [_]bool{false} ** 15;
+            for (0..15) |ti| {
                 const hs = e.head_slots[ti];
                 if (hs >= 32) {
                     done[ti] = true;
@@ -1763,11 +2206,11 @@ const Emitter = struct {
             }
             while (true) {
                 var progress = false;
-                for (0..14) |ti| {
+                for (0..15) |ti| {
                     if (done[ti]) continue;
                     const hs = e.head_slots[ti];
                     var src: ?usize = null;
-                    for (0..14) |jj| if (cur[jj] == hs) {
+                    for (0..15) |jj| if (cur[jj] == hs) {
                         src = jj;
                         break;
                     };
@@ -1784,7 +2227,7 @@ const Emitter = struct {
                     var needed = false;
                     const old_sl = cur[ti];
                     if (old_sl < 32) {
-                        for (0..14) |k| {
+                        for (0..15) |k| {
                             if (!done[k] and k != ti and e.head_slots[k] == old_sl) {
                                 needed = true;
                                 break;
@@ -1807,11 +2250,11 @@ const Emitter = struct {
                 break;
             };
             if (has_cycle) {
-                for (0..14) |ti| {
+                for (0..15) |ti| {
                     if (done[ti]) continue;
                     const hs = e.head_slots[ti];
                     var src: ?usize = null;
-                    for (0..14) |jj| if (cur[jj] == hs) {
+                    for (0..15) |jj| if (cur[jj] == hs) {
                         src = jj;
                         break;
                     };
@@ -1819,7 +2262,7 @@ const Emitter = struct {
                         if (e.pin_written[sj]) try e.rawStoreSlot(hs, pin_regs[sj]);
                     }
                 }
-                for (0..14) |ti| {
+                for (0..15) |ti| {
                     if (done[ti]) continue;
                     const hs = e.head_slots[ti];
                     try e.rawLoadSlot(pin_regs[ti], hs);
@@ -1827,15 +2270,17 @@ const Emitter = struct {
                 }
             }
             // Load incoming head slots not present in the tail mapping.
-            for (0..14) |ti| {
+            for (0..15) |ti| {
                 const hs = e.head_slots[ti];
                 if (hs >= 32 or present[hs]) continue;
                 if ((e.head_wo_mask & (@as(u32, 1) << @intCast(hs))) != 0) continue;
                 try e.rawLoadSlot(pin_regs[ti], hs);
             }
         }
-        const r = try e.jmpRel32();
-        e.patchRelTo(r, e.loop_body_pos);
+        if (emit_jmp) {
+            const r = try e.jmpRel32();
+            e.patchRelTo(r, e.loop_body_pos);
+        }
     }
     const rt_cpu_off: i32 = @offsetOf(Runtime, "cpu_ptr");
     fn emitHelperGeneric(e: *Emitter, word: u32) EmitError!void {
@@ -1916,14 +2361,14 @@ const Emitter = struct {
         return 0;
     }
     fn emitDcZva(e: *Emitter, rt: u8) EmitError!void {
-        try e.emitGenericRegLoad(R10, rt, false);
-        try e.aluRI(4, R10, -64, true);
-        try e.memCheck(true, 64);
+        try e.emitGenericRegLoad(R8, rt, false);
+        try e.aluRI(4, R8, -64, true);
+        try e.memCheck(true, 64, false);
         try e.bytes(&.{ 0x66, 0x0f, 0xef, 0xc0 }); // pxor xmm0, xmm0
-        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x02 }); // movups [r10], xmm0
-        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x42, 16 });
-        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x42, 32 });
-        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x42, 48 });
+        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x00 }); // movups [r8], xmm0
+        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x40, 16 });
+        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x40, 32 });
+        try e.bytes(&.{ 0x41, 0x0f, 0x11, 0x40, 48 });
     }
     fn emitEret(e: *Emitter) EmitError!void {
         // e = runtime.el1_ptr -> rcx
@@ -2124,6 +2569,11 @@ const Emitter = struct {
 
     fn tryEmitAddRrLea(e: *Emitter, o: Op, w32: bool, width64: bool, sub: bool) EmitError!bool {
         const dst = e.pinReg(o.a) orelse return false;
+        if (!e.fl_native and (o.a == o.b or o.a == o.c) and !e.constValid(o.a)) {
+            // Host flags are dead; a plain two-operand ADD/SUB avoids AGU
+            // pressure and code size from three-operand LEA.
+            return false;
+        }
         const Val = union(enum) { reg: u8, imm: u64, mem: u8 };
         const getVal = struct {
             fn f(em: *Emitter, slot: u8, dst_reg: u8, dst_slot: u8) Val {
@@ -2228,7 +2678,7 @@ const Emitter = struct {
             const keep = switch (o.h) {
                 .nop, .movi => true,
                 .adds_i, .adds_rr, .addsubs_r, .ands_i, .ands_r, .ccmp, .csel, .adc, .bcond, .bcond_x => true,
-                .add_rr, .add_i => true, // handlers preserve flags via LEA or flush
+                .add_rr, .add_i, .addsub_r => true, // handlers preserve flags via LEA or flush
                 else => false,
             };
             if (!keep) {
@@ -2238,10 +2688,16 @@ const Emitter = struct {
                 };
                 const may_exit = isMemKind(o.h) and !e.host_ptr_mode;
                 const live = force_flush or may_exit or e.flagsLiveAfter();
-                if (!live) e.fl_native = false else try e.flushFlags();
+                if (may_exit) {
+                    e.mem_suspend_flags = true;
+                } else if (!live) e.fl_native = false else try e.flushFlags();
             }
         }
         try e.emitOpInner(o);
+        if (e.mem_suspend_flags) {
+            e.mem_suspend_flags = false;
+            try e.restoreFlagsXmm15();
+        }
         e.updateHiZero(o);
         if (o.h != .movi and o.h != .movk and !e.op_keep_const) e.invalidateDests(o);
     }
@@ -2600,7 +3056,23 @@ const Emitter = struct {
                 const sub = o.g & 1 != 0;
                 try e.loadSlot(RAX, o.b, false);
                 if (cw == 32) try e.shiftImm(4, RAX, 32, true);
-                if (cw == 0 and !e.constValid(o.c) and o.c != ops.zr) {
+                if (cw == 0 and (o.c == ops.zr or e.constValid(o.c))) {
+                    const cv: u64 = if (o.c == ops.zr) 0 else e.const_val[o.c];
+                    if (sub) {
+                        const s32: i32 = @bitCast(@as(u32, @truncate(cv)));
+                        const sext: u64 = @bitCast(@as(i64, s32));
+                        if (cv == sext) {
+                            try e.aluRI(5, RAX, s32, true); // sub rax, imm32
+                        } else {
+                            if (e.rcx_pinned) try e.savePinnedRcx();
+                            try e.movImm64(RCX, cv);
+                            try e.aluRR(0x29, RAX, RCX, true);
+                            if (e.rcx_pinned) try e.restorePinnedRcx();
+                        }
+                    } else {
+                        try e.addSubImm(false, RAX, cv, false);
+                    }
+                } else if (cw == 0 and !e.constValid(o.c) and o.c != ops.zr) {
                     if (e.pinReg(o.c)) |pr| {
                         try e.aluRR(if (sub) @as(u8, 0x29) else 0x01, RAX, pr, true);
                     } else {
@@ -2628,6 +3100,7 @@ const Emitter = struct {
                 const width64 = !w32;
                 const inv = o.g & 1 != 0;
                 const simple = o.e == 0 and o.imm == std.math.maxInt(u64) and o.d <= 3;
+                if (e.fl_native and (inv or !simple or !have_bmi2)) try e.flushFlags();
                 if (simple) {
                     const sc: u2 = @intCast(o.d);
                     if (e.pinReg(o.a)) |pa| {
@@ -2675,7 +3148,7 @@ const Emitter = struct {
                                             try e.leaAddScaled(dst, pc, pc, 0, width64);
                                         } else {
                                             try e.movRR(dst, pc, width64);
-                                            if (o.d > 0) try e.shiftImm(4, dst, o.d, width64);
+                                            if (o.d > 0) { if (e.fl_native and have_bmi2) try e.shiftFlagless(4, dst, dst, o.d, width64) else try e.shiftImm(4, dst, o.d, width64); }
                                         }
                                     } else {
                                         try e.loadSlot(dst, o.b, w32);
@@ -2730,7 +3203,7 @@ const Emitter = struct {
                         const c_slot = o.c;
                         const pc: ?u8 = if (e.constValid(c_slot) or c_slot == ops.zr) null else e.pinReg(c_slot);
                         // Compute shifted c into a scratch.
-                        const shreg: u8 = if (pb != null and pb.? != dst) RAX else RCX;
+                        const shreg: u8 = RAX;
                         if (c_slot == ops.zr) {
                             try e.movImm32(shreg, 0);
                         } else if (pc) |pcr| {
@@ -2766,9 +3239,11 @@ const Emitter = struct {
                 try e.op2ToReg(RAX, o.c, o.d, o.e, o.imm);
                 if (inv) try e.unary(2, RAX, true);
                 try e.loadSlot(RCX, o.b, false);
-                try e.aluRR(0x01, RCX, RAX, true);
-                if (inv) try e.aluRI(0, RCX, 1, true);
-                if (w32) try e.movRR(RCX, RCX, false);
+                if (inv) {
+                    try e.leaSumDispW(RCX, RCX, RAX, 1, width64);
+                } else {
+                    try e.leaAddScaled(RCX, RCX, RAX, 0, width64);
+                }
                 try e.storeSlot(o.a, RCX);
             },
             .addsubs_r => {
@@ -3244,31 +3719,38 @@ const Emitter = struct {
                 const w32 = g & 8 != 0;
                 const width64 = !w32;
                 const sub = g & 1 != 0;
-                if (e.fl_native and e.pin_has_rsp) try e.flushFlags();
+                if (e.fl_native) {
+                    if (e.rcx_pinned) {
+                        try e.flushFlags();
+                    } else {
+                        try e.byte(0x9f); // lahf
+                        try e.bytes(&.{ 0x0f, 0x90, 0xc0 }); // seto al
+                        try e.movRR(RCX, RAX, true);
+                        try e.loadSlotOrZr(RAX, o.b, w32);
+                        try e.loadSlotOrZr(R8, o.c, w32);
+                        if (sub) try e.unary(2, R8, width64);
+                        try e.byte(0xf5); // cmc: CF = ARM_C
+                        try e.aluRR(0x11, RAX, R8, width64);
+                        if (g & 4 != 0) try e.storeSlot(o.a, RAX);
+                        if (g & 2 == 0) {
+                            try e.movRR(RAX, RCX, false);
+                            try e.bytes(&.{ 0x04, 0x7f });
+                            try e.byte(0x9e);
+                        } else {
+                            try e.byte(0xf5);
+                        }
+                        return;
+                    }
+                }
                 try e.loadSlotOrZr(RAX, o.b, w32);
                 try e.loadSlotOrZr(R8, o.c, w32);
                 if (sub) try e.unary(2, R8, width64);
-                if (e.fl_native) {
-                    if (g & 2 == 0) {
-                        try e.byte(0x9c); // pushfq (native flags)
-                        try e.byte(0xf5); // cmc: CF = ARM_C
-                        try e.aluRR(0x11, RAX, R8, width64); // adc
-                        if (g & 4 != 0) try e.storeSlot(o.a, RAX);
-                        try e.byte(0x9d); // popfq (restore native flags)
-                    } else {
-                        try e.byte(0xf5); // cmc: CF = ARM_C
-                        try e.aluRR(0x11, RAX, R8, width64); // adc
-                        if (g & 4 != 0) try e.storeSlot(o.a, RAX);
-                        try e.byte(0xf5); // CF = !ARM_C_out
-                    }
-                    return;
-                }
                 try e.loadSlot(RCX, 33, true);
                 try e.btImm(RCX, 29, false);
-                try e.aluRR(0x11, RAX, R8, width64); // adc
+                try e.aluRR(0x11, RAX, R8, width64);
                 if (g & 4 != 0) try e.storeSlot(o.a, RAX);
                 if (g & 2 != 0) {
-                    try e.byte(0xf5); // x86 CF=ARM_C -> representation CF=!ARM_C
+                    try e.byte(0xf5);
                     if (have_bmi2) e.fl_native = true else try e.materializeNzcvLive();
                 }
             },
@@ -3466,12 +3948,41 @@ const Emitter = struct {
                 const w32 = (o.imm >> 18) & 1 != 0;
                 if (e.fl_native) {
                     if (mask == 0xffff) {
-                        try e.loadSlot(RAX, o.b, false);
-                        if (w32) try e.movRR(RAX, RAX, false);
+                        try e.loadSlot(RAX, o.b, w32);
                         try e.storeSlot(o.a, RAX);
                         return;
                     }
                     if (x86ccFromMask(mask)) |cc| {
+                        if (o.a != o.b) {
+                            const dst_pin: ?u8 = if (!e.constValid(o.a)) e.pinReg(o.a) else e.pinReg(o.a);
+                            const dst: u8 = dst_pin orelse RAX;
+                            const c_pin: ?u8 = e.pinReg(o.c);
+                            if (!(c_pin != null and c_pin.? == dst and !e.constValid(o.c))) {
+                                try e.loadSlot(dst, o.c, w32);
+                            }
+                            if (inv != 0) try e.unary(2, dst, !w32);
+                            if (inc != 0) try e.leaBaseDispW(dst, dst, 1, !w32);
+                            const bv_const: ?u64 = if (e.constValid(o.b)) e.const_val[o.b] else null;
+                            if (o.b == ops.zr) {
+                                try e.movImm32(RCX, 0);
+                                try e.rex(!w32, dst, 0, RCX);
+                                try e.bytes(&.{ 0x0f, 0x40 + (cc & 0x0f) });
+                                try e.modrmRR(dst, RCX);
+                            } else if (bv_const) |v| {
+                                if (w32) try e.movImm32(RCX, @truncate(v)) else try e.emitImmToReg(RCX, v);
+                                try e.rex(!w32, dst, 0, RCX);
+                                try e.bytes(&.{ 0x0f, 0x40 + (cc & 0x0f) });
+                                try e.modrmRR(dst, RCX);
+                            } else if (e.pinReg(o.b)) |pb| {
+                                try e.rex(!w32, dst, 0, pb);
+                                try e.bytes(&.{ 0x0f, 0x40 + (cc & 0x0f) });
+                                try e.modrmRR(dst, pb);
+                            } else {
+                                try e.cmovMem(dst, RDI, @as(i32, o.b) * 8, cc, !w32);
+                            }
+                            if (dst_pin == null) try e.storeSlot(o.a, RAX);
+                            return;
+                        }
                         try e.loadSlot(RAX, o.c, false);
                         if (inv != 0) try e.unary(2, RAX, true);
                         if (inc != 0) try e.leaRegBaseDisp(RAX, RAX, 1);
@@ -3543,13 +4054,47 @@ const Emitter = struct {
                 const w64 = !w32;
                 const d_zr = o.d == ops.zr;
                 if (e.pinReg(o.a)) |dst| {
+                    const ab = o.a == o.b;
+                    const ac = o.a == o.c;
+                    const ad = !d_zr and o.a == o.d;
+                    if (d_zr and e.constValid(o.a) and (ab or ac)) {
+                        const cv = e.const_val[o.a];
+                        const imm32: i32 = @bitCast(@as(u32, @truncate(cv)));
+                        const sext: u64 = @bitCast(@as(i64, imm32));
+                        if (w32 or cv == sext) {
+                            const other: u8 = if (ab) o.c else o.b;
+                            try e.mulImmSlot(dst, other, imm32, w32, w64);
+                            if (sub) try e.unary(3, dst, w64);
+                            e.clearConst(o.a);
+                            return;
+                        }
+                    }
+                    if (d_zr and !ab and !ac) {
+                        if (e.constValid(o.c) and o.c != ops.zr) {
+                            const cv = e.const_val[o.c];
+                            const imm32: i32 = @bitCast(@as(u32, @truncate(cv)));
+                            const sext: u64 = @bitCast(@as(i64, imm32));
+                            if (w32 or cv == sext) {
+                                try e.mulImmSlot(dst, o.b, imm32, w32, w64);
+                                if (sub) try e.unary(3, dst, w64);
+                                return;
+                            }
+                        }
+                        if (e.constValid(o.b) and o.b != ops.zr) {
+                            const cv = e.const_val[o.b];
+                            const imm32: i32 = @bitCast(@as(u32, @truncate(cv)));
+                            const sext: u64 = @bitCast(@as(i64, imm32));
+                            if (w32 or cv == sext) {
+                                try e.mulImmSlot(dst, o.c, imm32, w32, w64);
+                                if (sub) try e.unary(3, dst, w64);
+                                return;
+                            }
+                        }
+                    }
                     if (e.constValid(o.a) and (o.a == o.b or o.a == o.c or (!d_zr and o.a == o.d))) {
                         try e.emitImmToReg(dst, e.const_val[o.a]);
                         e.clearConst(o.a);
                     }
-                    const ab = o.a == o.b;
-                    const ac = o.a == o.c;
-                    const ad = !d_zr and o.a == o.d;
                     if (d_zr) {
                         if (ab) {
                             try e.mulDstSlot(dst, o.c, w32, w64);
@@ -3674,18 +4219,18 @@ const Emitter = struct {
             .maddl => {
                 const sub = o.e != 0;
                 const signed = o.f != 0;
-                try e.loadSlot(RAX, o.b, false);
-                if (signed) try e.movsxdSelf(RAX) else try e.movRR(RAX, RAX, false);
-                try e.loadSlot(RCX, o.c, false);
-                if (signed) try e.movsxdSelf(RCX) else try e.movRR(RCX, RCX, false);
+                try e.loadSlotExt32(RAX, o.b, signed);
+                try e.loadSlotExt32(RCX, o.c, signed);
                 try e.imulRR(RAX, RCX, true);
                 if (sub) try e.unary(2, RAX, true);
-                try e.loadSlot(R8, o.d, false);
-                try e.aluRR(0x01, RAX, R8, true);
+                if (o.d != ops.zr) try e.addDstSlot(RAX, o.d, false, false);
                 if (sub) try e.aluRI(0, RAX, 1, true);
                 try e.storeSlot(o.a, RAX);
             },
             .umulh, .smulh => {
+                if (o.h == .umulh and have_bmi2) {
+                    if (try e.emitUmulhMulx(o)) return;
+                }
                 try e.loadSlot(RAX, o.b, false);
                 try e.loadSlot(RCX, o.c, false);
                 try e.byte(0x52); // push rdx
@@ -3699,6 +4244,7 @@ const Emitter = struct {
             },
             // ---- integer load/store with TLB check ----
             .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w, .ldr8_r, .ldr16_r, .ldr32_r, .ldr64_r, .str8_i, .str16_i, .str32_i, .str64_i, .str8_w, .str16_w, .str32_w, .str64_w, .str8_r, .str16_r, .str32_r, .str64_r => {
+                if (e.mem_suspend_flags) try e.saveFlagsXmm15();
                 const width = try widthOf(o.h);
                 const load = isLoad(o.h);
                 if (e.seg_bases and !isRegOffset(o.h) and !isPostIndex(o.h) and (o.b == 31 or o.b == 29)) {
@@ -3748,79 +4294,142 @@ const Emitter = struct {
                 // compute va into r10 (or fuse with the cache check for a
                 // pinned base + small immediate)
                 var fused = false;
+                var fused_index = false;
+                var fused_base: u8 = 0;
+                var fused_disp: i32 = 0;
                 if (!isRegOffset(o.h) and !isPostIndex(o.h) and !e.constValid(o.b)) {
                     if (e.pinReg(o.b)) |pb| {
                         const s32: i32 = @bitCast(@as(u32, @truncate(o.imm)));
                         const sext: u64 = @bitCast(@as(i64, s32));
                         if (o.imm == sext) {
                             if (e.spec_mode) {
-                                try e.leaSumDisp(R10, pb, R13, s32);
+                                try e.leaSumDisp(R8, pb, R13, s32);
                                 fused = true;
                             } else if (e.use_cache) {
                                 try e.memAddrPinned(pb, s32, !load, width);
                                 fused = true;
+                                fused_index = true;
+                                fused_base = pb;
+                                fused_disp = s32;
                             }
                         }
                     }
                 }
                 if (!fused) {
                     if (isRegOffset(o.h)) {
-                        try e.loadSlot(R10, o.b, false);
-                        try e.op2ToReg(RAX, o.c, o.e, o.f, o.imm);
-                        try e.aluRR(0x01, R10, RAX, true);
+                        const pb_opt: ?u8 = if (!e.constValid(o.b)) e.pinReg(o.b) else null;
+                        const pc_opt: ?u8 = if (!e.constValid(o.c)) e.pinReg(o.c) else null;
+                        var addr_done = false;
+                        const max64 = std.math.maxInt(u64);
+                        if (pb_opt != null and pc_opt != null and pc_opt.? != RSP and
+                            o.e <= 3 and o.f == 0 and o.imm == max64)
+                        {
+                            try e.leaSIB(R8, pb_opt.?, pc_opt.?, @intCast(o.e), true);
+                            addr_done = true;
+                        } else if (pb_opt != null and o.e == 32 and o.f > 0 and o.f <= 32) {
+                            const k: u8 = 32 - o.f;
+                            if (k <= 3) {
+                                if (o.imm == max64) {
+                                    try e.loadSlotExt32(RAX, o.c, true);
+                                    try e.leaSIB(R8, pb_opt.?, RAX, @intCast(k), true);
+                                    addr_done = true;
+                                } else if (o.imm == (@as(u64, 0xffff_ffff) << @intCast(k))) {
+                                    if (pc_opt != null and pc_opt.? != RSP and e.hiZero(o.c)) {
+                                        try e.leaSIB(R8, pb_opt.?, pc_opt.?, @intCast(k), true);
+                                    } else {
+                                        try e.loadSlotExt32(RAX, o.c, false);
+                                        if (k != 0) try e.shiftImm(4, RAX, k, true);
+                                        try e.leaSIB(R8, pb_opt.?, RAX, 0, true);
+                                    }
+                                    addr_done = true;
+                                }
+                            }
+                        }
+                        if (!addr_done) {
+                            if (pb_opt) |pb| {
+                                try e.op2ToReg(RAX, o.c, o.e, o.f, o.imm);
+                                try e.leaSIB(R8, pb, RAX, 0, true);
+                            } else {
+                                try e.loadSlot(R8, o.b, false);
+                                try e.op2ToReg(RAX, o.c, o.e, o.f, o.imm);
+                                try e.aluRR(0x01, R8, RAX, true);
+                            }
+                        }
                     } else if (isPostIndex(o.h)) {
-                        try e.loadSlot(R10, o.b, false);
-                        if (o.f != 0) try e.addImm64(R10, o.imm);
+                        if (o.f != 0 and !e.constValid(o.b)) {
+                            const s32: i32 = @bitCast(@as(u32, @truncate(o.imm)));
+                            const sext: u64 = @bitCast(@as(i64, s32));
+                            if (o.imm == sext) {
+                                if (e.pinReg(o.b)) |pb| {
+                                    try e.leaRegBaseDisp(R8, pb, s32);
+                                } else {
+                                    try e.loadSlot(R8, o.b, false);
+                                    try e.addImm64(R8, o.imm);
+                                }
+                            } else {
+                                try e.loadSlot(R8, o.b, false);
+                                try e.addImm64(R8, o.imm);
+                            }
+                        } else {
+                            try e.loadSlot(R8, o.b, false);
+                            if (o.f != 0) try e.addImm64(R8, o.imm);
+                        }
                     } else if (o.imm == 0) {
-                        try e.loadSlot(R10, o.b, false);
+                        try e.loadSlot(R8, o.b, false);
                     } else if (!e.constValid(o.b) and e.pinReg(o.b) != null) {
                         const pb = e.pinReg(o.b).?;
                         const s32: i32 = @bitCast(@as(u32, @truncate(o.imm)));
                         const sext: u64 = @bitCast(@as(i64, s32));
                         if (o.imm == sext) {
-                            try e.leaRegBaseDisp(R10, pb, s32);
+                            try e.leaRegBaseDisp(R8, pb, s32);
                         } else {
-                            try e.loadSlot(R10, o.b, false);
-                            try e.addImm64(R10, o.imm);
+                            try e.loadSlot(R8, o.b, false);
+                            try e.addImm64(R8, o.imm);
                         }
                     } else {
-                        try e.loadSlot(R10, o.b, false);
-                        try e.addImm64(R10, o.imm);
+                        try e.loadSlot(R8, o.b, false);
+                        try e.addImm64(R8, o.imm);
                     }
-                    try e.memCheck(!load, width);
+                    try e.memCheck(!load, width, e.use_cache);
                 }
+                const use_idx = e.use_cache and !fused;
                 if (load) {
                     if (o.a != ops.zr) {
                         if (e.pinReg(o.a)) |pa| {
-                            try e.loadHost(pa, R10, 0, width, o.d, o.g);
+                            if (fused_index) try e.loadHostBI(pa, fused_base, R13, fused_disp, width, o.d, o.g)
+                            else if (use_idx) try e.loadHostBI(pa, R8, R13, 0, width, o.d, o.g)
+                            else try e.loadHost(pa, R8, 0, width, o.d, o.g);
                         } else {
-                            try e.loadHost(RAX, R10, 0, width, o.d, o.g);
+                            if (fused_index) try e.loadHostBI(RAX, fused_base, R13, fused_disp, width, o.d, o.g)
+                            else if (use_idx) try e.loadHostBI(RAX, R8, R13, 0, width, o.d, o.g)
+                            else try e.loadHost(RAX, R8, 0, width, o.d, o.g);
                         }
                     }
                     if (isPostIndex(o.h) and o.a != o.b) {
                         // writeback b = old base + imm, then result (a wins if a==b)
-                        try e.loadSlot(RCX, o.b, false);
-                        if (o.imm != 0) try e.addImm64(RCX, o.imm);
-                        try e.storeSlot(o.b, RCX);
+                        if (o.imm != 0) try e.addSlotImm(o.b, o.imm);
                     }
                     if (o.a != ops.zr) {
                         if (e.pinReg(o.a) == null) try e.storeSlot(o.a, RAX);
                     }
                 } else {
                     if (!e.constValid(o.a) and e.pinReg(o.a) != null) {
-                        try e.storeHost(R10, 0, e.pinReg(o.a).?, width);
+                        if (fused_index) try e.storeHostBI(fused_base, R13, fused_disp, e.pinReg(o.a).?, width)
+                        else if (use_idx) try e.storeHostBI(R8, R13, 0, e.pinReg(o.a).?, width)
+                        else try e.storeHost(R8, 0, e.pinReg(o.a).?, width);
                     } else {
                         try e.loadSlot(RAX, o.a, false);
-                        try e.storeHost(R10, 0, RAX, width);
+                        if (fused_index) try e.storeHostBI(fused_base, R13, fused_disp, RAX, width)
+                        else if (use_idx) try e.storeHostBI(R8, R13, 0, RAX, width)
+                        else try e.storeHost(R8, 0, RAX, width);
                     }
                     if (isPostIndex(o.h)) {
-                        try e.loadSlot(RCX, o.b, false);
-                        if (o.imm != 0) try e.addImm64(RCX, o.imm);
-                        try e.storeSlot(o.b, RCX);
+                        if (o.imm != 0) try e.addSlotImm(o.b, o.imm);
                     }
                 }
             },
             .ldp32, .ldp64, .ldp32_w, .ldp64_w => {
+                if (e.mem_suspend_flags) try e.saveFlagsXmm15();
                 const width: u8 = if (o.h == .ldp32 or o.h == .ldp32_w) 4 else 8;
                 const wb = o.h == .ldp32_w or o.h == .ldp64_w;
                 if (e.seg_bases and !wb and !e.constValid(o.b) and (o.b == 31 or o.b == 29)) {
@@ -3865,7 +4474,7 @@ const Emitter = struct {
                         const s32: i32 = @bitCast(@as(u32, @truncate(o.imm)));
                         const sext: u64 = @bitCast(@as(i64, s32));
                         if (o.imm == sext) {
-                            try e.leaSumDisp(R10, pb, R13, s32);
+                            try e.leaSumDisp(R8, pb, R13, s32);
                             ldp_spec = true;
                         }
                     }
@@ -3876,53 +4485,76 @@ const Emitter = struct {
                             const s32: i32 = @bitCast(@as(u32, @truncate(o.imm)));
                             const sext: u64 = @bitCast(@as(i64, s32));
                             if (o.imm == sext) {
-                                try e.leaRegBaseDisp(R10, pb, s32);
+                                try e.leaRegBaseDisp(R8, pb, s32);
                             } else {
-                                try e.loadSlot(R10, o.b, false);
-                                try e.addImm64(R10, o.imm);
+                                try e.loadSlot(R8, o.b, false);
+                                try e.addImm64(R8, o.imm);
                             }
                         } else {
-                            try e.loadSlot(R10, o.b, false);
-                            try e.addImm64(R10, o.imm);
+                            try e.loadSlot(R8, o.b, false);
+                            try e.addImm64(R8, o.imm);
                         }
                     } else {
-                        try e.loadSlot(R10, o.b, false);
+                        try e.loadSlot(R8, o.b, false);
                         if (wb) {
-                            if (o.e != 0) try e.addImm64(R10, o.imm);
-                        } else if (o.imm != 0) try e.addImm64(R10, o.imm);
+                            if (o.e != 0) try e.addImm64(R8, o.imm);
+                        } else if (o.imm != 0) try e.addImm64(R8, o.imm);
                     }
-                    try e.memCheck(false, 2 * width);
-                }
-                if (width == 4) {
-                    if (o.d == 32) {
-                        // LDPSW: movsxd
-                        try e.rex(true, R8, 0, R10);
-                        try e.byte(0x63);
-                        try e.memModrm(R8, R10, 0);
-                        try e.rex(true, R9, 0, R10);
-                        try e.byte(0x63);
-                        try e.memModrm(R9, R10, 4);
-                    } else {
-                        try e.rex(false, R8, 0, R10);
-                        try e.byte(0x8b);
-                        try e.memModrm(R8, R10, 0);
-                        try e.rex(false, R9, 0, R10);
-                        try e.byte(0x8b);
-                        try e.memModrm(R9, R10, 4);
-                    }
-                } else {
-                    try e.loadMem64(R8, R10, 0);
-                    try e.loadMem64(R9, R10, 8);
+                    try e.memCheck(false, 2 * width, e.use_cache);
                 }
                 if (wb) {
-                    try e.loadSlot(RCX, o.b, false);
-                    if (o.imm != 0) try e.addImm64(RCX, o.imm);
-                    try e.storeSlot(o.b, RCX);
+                    if (o.imm != 0) try e.addSlotImm(o.b, o.imm);
                 }
-                if (o.a != ops.zr) try e.storeSlot(o.a, R8);
-                if (o.c != ops.zr) try e.storeSlot(o.c, R9);
+                const ldp_idx = e.use_cache and !ldp_spec;
+                if (width == 4 and o.d == 32) {
+                    // LDPSW
+                    if (ldp_idx) {
+                        try e.loadHostBI(RAX, R8, R13, 0, 4, 32, 0);
+                        try e.storeSlot(o.a, RAX);
+                        try e.loadHostBI(RAX, R8, R13, 4, 4, 32, 0);
+                        try e.storeSlot(o.c, RAX);
+                    } else {
+                        try e.rex(true, RAX, 0, R8);
+                        try e.byte(0x63);
+                        try e.memModrm(RAX, R8, 0);
+                        try e.storeSlot(o.a, RAX);
+                        try e.rex(true, RAX, 0, R8);
+                        try e.byte(0x63);
+                        try e.memModrm(RAX, R8, 4);
+                        try e.storeSlot(o.c, RAX);
+                    }
+                } else if (width == 4) {
+                    if (ldp_idx) {
+                        try e.loadHostBI(RAX, R8, R13, 0, 4, 0, 0);
+                        try e.storeSlot(o.a, RAX);
+                        try e.loadHostBI(RAX, R8, R13, 4, 4, 0, 0);
+                        try e.storeSlot(o.c, RAX);
+                    } else {
+                        try e.rex(false, RAX, 0, R8);
+                        try e.byte(0x8b);
+                        try e.memModrm(RAX, R8, 0);
+                        try e.storeSlot(o.a, RAX);
+                        try e.rex(false, RAX, 0, R8);
+                        try e.byte(0x8b);
+                        try e.memModrm(RAX, R8, 4);
+                        try e.storeSlot(o.c, RAX);
+                    }
+                } else {
+                    if (ldp_idx) {
+                        try e.loadHostBI(RAX, R8, R13, 0, 8, 0, 0);
+                        try e.storeSlot(o.a, RAX);
+                        try e.loadHostBI(RAX, R8, R13, 8, 8, 0, 0);
+                        try e.storeSlot(o.c, RAX);
+                    } else {
+                        try e.loadMem64(RAX, R8, 0);
+                        try e.storeSlot(o.a, RAX);
+                        try e.loadMem64(RAX, R8, 8);
+                        try e.storeSlot(o.c, RAX);
+                    }
+                }
             },
             .stp32, .stp64, .stp32_w, .stp64_w => {
+                if (e.mem_suspend_flags) try e.saveFlagsXmm15();
                 const width: u8 = if (o.h == .stp32 or o.h == .stp32_w) 4 else 8;
                 const wb = o.h == .stp32_w or o.h == .stp64_w;
                 if (e.seg_bases and !wb and !e.constValid(o.b) and (o.b == 31 or o.b == 29)) {
@@ -3965,7 +4597,7 @@ const Emitter = struct {
                         const s32: i32 = @bitCast(@as(u32, @truncate(o.imm)));
                         const sext: u64 = @bitCast(@as(i64, s32));
                         if (o.imm == sext) {
-                            try e.leaSumDisp(R10, pb, R13, s32);
+                            try e.leaSumDisp(R8, pb, R13, s32);
                             stp_spec = true;
                         }
                     }
@@ -3976,31 +4608,42 @@ const Emitter = struct {
                             const s32: i32 = @bitCast(@as(u32, @truncate(o.imm)));
                             const sext: u64 = @bitCast(@as(i64, s32));
                             if (o.imm == sext) {
-                                try e.leaRegBaseDisp(R10, pb, s32);
+                                try e.leaRegBaseDisp(R8, pb, s32);
                             } else {
-                                try e.loadSlot(R10, o.b, false);
-                                try e.addImm64(R10, o.imm);
+                                try e.loadSlot(R8, o.b, false);
+                                try e.addImm64(R8, o.imm);
                             }
                         } else {
-                            try e.loadSlot(R10, o.b, false);
-                            try e.addImm64(R10, o.imm);
+                            try e.loadSlot(R8, o.b, false);
+                            try e.addImm64(R8, o.imm);
                         }
                     } else {
-                        try e.loadSlot(R10, o.b, false);
+                        try e.loadSlot(R8, o.b, false);
                         if (wb) {
-                            if (o.e != 0) try e.addImm64(R10, o.imm);
-                        } else if (o.imm != 0) try e.addImm64(R10, o.imm);
+                            if (o.e != 0) try e.addImm64(R8, o.imm);
+                        } else if (o.imm != 0) try e.addImm64(R8, o.imm);
                     }
-                    try e.memCheck(true, 2 * width);
+                    try e.memCheck(true, 2 * width, e.use_cache);
                 }
-                try e.loadSlot(R8, o.a, false);
-                try e.loadSlot(R9, o.c, false);
-                try e.storeHost(R10, 0, R8, width);
-                try e.storeHost(R10, @intCast(width), R9, width);
+                const stp_idx = e.use_cache and !stp_spec;
+                {
+                    const src_a_pin: ?u8 = if (!e.constValid(o.a)) e.pinReg(o.a) else null;
+                    if (src_a_pin) |pa| {
+                        if (stp_idx) try e.storeHostBI(R8, R13, 0, pa, width) else try e.storeHost(R8, 0, pa, width);
+                    } else {
+                        try e.loadSlot(RAX, o.a, false);
+                        if (stp_idx) try e.storeHostBI(R8, R13, 0, RAX, width) else try e.storeHost(R8, 0, RAX, width);
+                    }
+                    const src_c_pin: ?u8 = if (!e.constValid(o.c)) e.pinReg(o.c) else null;
+                    if (src_c_pin) |pc| {
+                        if (stp_idx) try e.storeHostBI(R8, R13, @intCast(width), pc, width) else try e.storeHost(R8, @intCast(width), pc, width);
+                    } else {
+                        try e.loadSlot(RAX, o.c, false);
+                        if (stp_idx) try e.storeHostBI(R8, R13, @intCast(width), RAX, width) else try e.storeHost(R8, @intCast(width), RAX, width);
+                    }
+                }
                 if (wb) {
-                    try e.loadSlot(RCX, o.b, false);
-                    if (o.imm != 0) try e.addImm64(RCX, o.imm);
-                    try e.storeSlot(o.b, RCX);
+                    if (o.imm != 0) try e.addSlotImm(o.b, o.imm);
                 }
             },
             // ---- branches ----
@@ -4056,6 +4699,11 @@ const Emitter = struct {
                 if (mask == 0xffff) {
                     if (e.loop_region and o.imm == e.start_pc) {
                         try e.emitConstFlush();
+                        if (e.loop_head_pos != 0) {
+                            const r = try e.jmpRel32();
+                            e.patchRelTo(r, e.loop_head_pos);
+                            return;
+                        }
                         try e.emitLoopBack();
                         return;
                     }
@@ -4117,6 +4765,10 @@ const Emitter = struct {
                     if (e.loop_region and o.imm == e.start_pc) {
                         const rel = try e.jcc(taken_cc);
                         try e.emitEdgeLive(e.end_pc, 0);
+                        if (e.loop_head_pos != 0) {
+                            e.patchRelTo(rel, e.loop_head_pos);
+                            return;
+                        }
                         e.patchRelTo(rel, e.pos);
                         try e.emitLoopBack();
                         return;
@@ -4184,11 +4836,13 @@ const Emitter = struct {
     }
 };
 
-pub const CompileResult = struct { len: usize, entry_off: usize, no_chain: bool = false };
+pub const CompileResult = struct { len: usize, entry_off: usize, no_chain: bool = false, needs_fallback: bool = false };
 
 const CompileOpts = struct {
     chain: bool = false,
     rip_rt: bool = false,
+    no_hostptr: bool = false,
+    no_spec: bool = false,
     jit: ?*Jit = null,
     ninsn: u16 = 0,
     loop_region: bool = false,
@@ -4197,8 +4851,8 @@ const CompileOpts = struct {
 };
 
 const PinSel = struct {
-    slots: [14]u8 = .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-    written: [14]bool = .{ false, false, false, false, false, false, false, false, false, false, false, false, false, false },
+    slots: [15]u8 = [_]u8{0} ** 15,
+    written: [15]bool = [_]bool{false} ** 15,
     count: u8 = 0,
 };
 
@@ -4472,7 +5126,7 @@ fn selectPins(in_ops: []const Op, max_pins: u8) PinSel {
 
 /// Select a chunk pin mapping that preserves old host-register positions for
 /// guest slots pinned in both chunks, and fills up to max_pins distinct slots.
-fn chunkPinSel(in_ops: []const Op, old_slots: [14]u8, max_pins: u8, extra_slots: [14]u8, extra_bonus: u16, seg_bases: bool, const_before: ?[]const u32) PinSel {
+fn chunkPinSel(in_ops: []const Op, old_slots: [15]u8, max_pins: u8, extra_slots: [15]u8, extra_bonus: u16, seg_bases: bool, const_before: ?[]const u32) PinSel {
     const sc = computeOpScores(in_ops, const_before);
     var score = sc.score;
     const wr = sc.wr;
@@ -4489,7 +5143,7 @@ fn chunkPinSel(in_ops: []const Op, old_slots: [14]u8, max_pins: u8, extra_slots:
             break;
         };
     }
-    var desired: [14]u8 = .{255} ** 14;
+    var desired: [15]u8 = [_]u8{255} ** 15;
     var nd: usize = 0;
     var used = [_]bool{false} ** 32;
     if (!seg_bases) {
@@ -4535,13 +5189,13 @@ fn chunkPinSel(in_ops: []const Op, old_slots: [14]u8, max_pins: u8, extra_slots:
         desired[nd] = fill;
         nd += 1;
     }
-    var ns = [_]u8{255} ** 14;
-    var nw = [_]bool{false} ** 14;
-    var idx_used = [_]bool{false} ** 14;
+    var ns = [_]u8{255} ** 15;
+    var nw = [_]bool{false} ** 15;
+    var idx_used = [_]bool{false} ** 15;
     // Keep old indices for slots present in both mappings.
     for (desired[0..nd]) |d| {
         var oi: usize = 0;
-        while (oi < 14) : (oi += 1) {
+        while (oi < 15) : (oi += 1) {
             if (old_slots[oi] == d) {
                 ns[oi] = d;
                 nw[oi] = wr[d] != 0;
@@ -4553,20 +5207,20 @@ fn chunkPinSel(in_ops: []const Op, old_slots: [14]u8, max_pins: u8, extra_slots:
     // Assign new slots to free indices.
     for (desired[0..nd]) |d| {
         var already = false;
-        for (0..14) |i| if (ns[i] == d) {
+        for (0..15) |i| if (ns[i] == d) {
             already = true;
             break;
         };
         if (already) continue;
         var idx: usize = 0;
-        while (idx < 14 and idx_used[idx]) idx += 1;
-        if (idx == 14) break;
+        while (idx < 15 and idx_used[idx]) idx += 1;
+        if (idx == 15) break;
         ns[idx] = d;
         nw[idx] = wr[d] != 0;
         idx_used[idx] = true;
     }
     var count: u8 = 0;
-    for (0..14) |i| {
+    for (0..15) |i| {
         if (ns[i] != 255) count = @max(count, @as(u8, @intCast(i + 1)));
     }
     return .{ .slots = ns, .written = nw, .count = count };
@@ -4884,6 +5538,52 @@ fn hostPtrEligible(in_ops: []const Op) bool {
     return true;
 }
 
+fn r10PinEligible(in_ops: []const Op) bool {
+    for (in_ops) |o| {
+        if (o.h == .generic) return false;
+    }
+    return true;
+}
+
+fn hostptr15Eligible(in_ops: []const Op) bool {
+    for (in_ops) |o| {
+        switch (o.h) {
+            .nop, .movi, .add_i, .add_rr, .logic_ror, .madd, .ubfm,
+            .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .str8_i, .str16_i, .str32_i, .str64_i,
+            .ldp32, .ldp64, .stp32, .stp64, .bcond, .bcond_x => {},
+            .mov => {
+                const w32 = o.imm == 0xffff_ffff;
+                const all64 = o.imm == std.math.maxInt(u64);
+                if (!w32 and !all64) return false;
+            },
+            .movk => {
+                if (o.imm > 0xffff_ffff) return false;
+            },
+            .adds_rr => {
+                if ((o.g & 8) != 0) return false; // 32-bit add-form path uses RCX
+            },
+            .addsub_r => {
+                if (!(o.e == 0 and o.imm == std.math.maxInt(u64) and o.d <= 3)) return false;
+            },
+            .logic_r => {
+                const w32 = o.g & 8 != 0;
+                const plain = o.d == 0 and o.e == 0 and
+                    (o.imm == std.math.maxInt(u64) or (w32 and o.imm == 0xffff_ffff));
+                const inv = (o.g >> 2) & 1 != 0;
+                const m1 = o.g & 1 != 0;
+                const m2 = (o.g >> 1) & 1 != 0;
+                if (!plain) return false;
+                if (inv and !(m1 and !m2)) return false;
+            },
+            .extr => {
+                if (o.b != o.c) return false;
+            },
+            else => return false,
+        }
+    }
+    return true;
+}
+
 fn r8PinEligible(in_ops: []const Op) bool {
     for (in_ops) |o| switch (o.h) {
         .nop, .movi, .movk, .mov, .add_i, .adds_i, .logic_i, .ands_i, .addsub_r, .addsubs_r, .add_rr, .adds_rr, .logic_r, .logic_ror, .ands_r, .ubfm, .sbfm, .extr, .lslv, .lsrv, .asrv, .rorv, .madd, .ccmp, .b_f, .goto, .b, .bcond, .bcond_x, .cbz, .cbz_x, .tbz, .tbz_x, .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .str8_i, .str16_i, .str32_i, .str64_i, .ldp32, .ldp64, .stp32, .stp64 => {},
@@ -5129,21 +5829,13 @@ fn estimateOpCost(o: Op, pm: u32, cm: u32) u16 {
 fn optChunkCost(in_ops: []const Op, cmasks: []const u32, l: usize, r: usize, pm: u32) u32 {
     var cost: u32 = 0;
     var k = l;
-    const low31: u32 = (@as(u32, 1) << 31) - 1;
-    const read_mask: u32 = low31 & ~(@as(u32, 1) << 29);
-    while (k < r) : (k += 1) {
-        const o = in_ops[k];
-        const cm = cmasks[k];
-        cost += estimateOpCost(o, pm, cm);
-        const rw = opRW(o);
-        const unpinned_reads = rw.r & read_mask & ~pm & ~cm;
-        cost += @as(u32, @popCount(unpinned_reads)) * 1;
-    }
+    while (k < r) : (k += 1) cost += estimateOpCost(in_ops[k], pm, cmasks[k]);
     return cost;
 }
 
 fn optBoundaryCost(k: usize, oldm: u32, newm: u32, dirty: u32, cm: u32, wo: u32) u32 {
     _ = k;
+    _ = dirty;
     const low31: u32 = (@as(u32, 1) << 31) - 1;
     var cost: u32 = 0;
     var dropped = (oldm & ~newm) & low31;
@@ -5151,7 +5843,7 @@ fn optBoundaryCost(k: usize, oldm: u32, newm: u32, dirty: u32, cm: u32, wo: u32)
         const s: u8 = @intCast(@ctz(dropped));
         dropped &= dropped - 1;
         const bit = @as(u32, 1) << @intCast(s);
-        if ((dirty & bit) != 0 and !optCon(cm, s) and (wo & bit) == 0) cost += 1;
+        if (!optCon(cm, s) and (wo & bit) == 0) cost += 1;
     }
     var added = (newm & ~oldm) & low31;
     while (added != 0) {
@@ -5180,7 +5872,7 @@ fn optLocalCost(ci: usize, mask: u32, nch: usize, masks: []const u32, in_ops: []
     return cost;
 }
 
-fn optimizeHostMaps(in_ops: []const Op, const_before: []const u32, head_slots_in: [14]u8, max_pins: u8, out: *[32][14]u8) usize {
+fn optimizeHostMaps(in_ops: []const Op, const_before: []const u32, head_slots_in: [15]u8, max_pins: u8, out: *[32][15]u8) usize {
     const n = in_ops.len;
     const phase_chunk: usize = 28;
     const nch: usize = if (n == 0) 1 else @max(@as(usize, 1), (n + phase_chunk / 2) / phase_chunk);
@@ -5197,9 +5889,9 @@ fn optimizeHostMaps(in_ops: []const Op, const_before: []const u32, head_slots_in
     var bounds: [33]usize = undefined;
     for (0..nch + 1) |i| bounds[i] = if (i == 0) 0 else chunk_bound(i - 1, nch, n);
     const bounds_s = bounds[0 .. nch + 1];
-    var init_slots: [32][14]u8 = undefined;
+    var init_slots: [32][15]u8 = undefined;
     init_slots[0] = head_slots_in;
-    const empty_slots = [_]u8{255} ** 14;
+    const empty_slots = [_]u8{255} ** 15;
     var ci: usize = 1;
     while (ci < nch) : (ci += 1) {
         const k = bounds[ci];
@@ -5284,11 +5976,11 @@ fn optimizeHostMaps(in_ops: []const Op, const_before: []const u32, head_slots_in
     }
     // Convert optimized bitsets back to ordered pin slot arrays, keeping
     // shared slots at the same host-register index across boundaries.
-    var prev_slots = [_]u8{255} ** 14;
+    var prev_slots = [_]u8{255} ** 15;
     ci = 0;
     while (ci < nch) : (ci += 1) {
         const m = masks[ci];
-        var ns = [_]u8{255} ** 14;
+        var ns = [_]u8{255} ** 15;
         var used: u32 = 0;
         if (ci == 0) {
             for (0..max_pins) |j| {
@@ -5307,6 +5999,23 @@ fn optimizeHostMaps(in_ops: []const Op, const_before: []const u32, head_slots_in
                     ns[j] = sl;
                     used |= @as(u32, 1) << @intCast(sl);
                 }
+            }
+            // Prefer assigning newly (re)introduced slots to the same index
+            // they occupy in the head map, which shortens the loop-backedge
+            // register permutation.
+            var idx_used = [_]bool{false} ** 15;
+            for (0..max_pins) |j| {
+                if (ns[j] != 255) idx_used[j] = true;
+            }
+            var hsi: usize = 0;
+            while (hsi < max_pins) : (hsi += 1) {
+                const hsl = head_slots_in[hsi];
+                if (hsl >= 31 or idx_used[hsi]) continue;
+                const hbit = @as(u32, 1) << @intCast(hsl);
+                if ((m & hbit) == 0 or (used & hbit) != 0) continue;
+                ns[hsi] = hsl;
+                used |= hbit;
+                idx_used[hsi] = true;
             }
         }
         var s: u8 = 0;
@@ -5355,8 +6064,8 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
     var cb_arr: [600]u32 = undefined;
     buildConstBefore(ops_in, cb_arr[0..len]);
     const const_before: []const u32 = cb_arr[0..len];
-    const hp_ok = opts.chain and opts.loop_region and have_fsgsbase and hostPtrEligible(ops_in);
-    const empty_slots = [_]u8{255} ** 14;
+    const hp_ok = opts.chain and opts.loop_region and have_fsgsbase and !opts.no_hostptr and hostPtrEligible(ops_in);
+    const empty_slots = [_]u8{255} ** 15;
     const phase_chunk: usize = 28;
     const nchunks: usize = if (len == 0) 1 else @max(@as(usize, 1), (len + phase_chunk / 2) / phase_chunk);
     const chunk_bound = struct {
@@ -5372,29 +6081,33 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
     if (opts.chain) {
         if (hp_ok) {
             const c0 = chunk_bound(0, nchunks, len);
-            host_max_pins = if (have_bmi2 and r8PinEligible(ops_in)) 14 else 12;
-            const empty = [_]u8{255} ** 14;
+            host_max_pins = if (have_bmi2 and r8PinEligible(ops_in))
+                (if (hostptr15Eligible(ops_in)) @as(u8, 15) else @as(u8, 14))
+            else 12;
+            const empty = [_]u8{255} ** 15;
             pins = chunkPinSel(ops_in[0..c0], empty, host_max_pins, empty_slots, 0, true, const_before[0..c0]);
             spec = computeSpecSeg(ops_in);
             hostptr = pins.count == host_max_pins and spec.ok and opts.slot_addr != 0;
             if (hostptr) {
-                for (0..14) |i| {
+                for (0..15) |i| {
                     const sl = pins.slots[i];
                     pins.written[i] = sl != 255 and sl != 31 and sl != 29;
                 }
             }
         }
         if (!hostptr) {
-            const max_pins: u8 = if (opts.loop_region) 9 else 7;
+            const can8 = opts.rip_rt and r10PinEligible(ops_in);
+            const base_pins: u8 = if (can8) 8 else 7;
+            const max_pins: u8 = if (opts.loop_region and !opts.no_spec) 9 else base_pins;
             pins = selectPins(ops_in, max_pins);
-            spec = computeSpec(ops_in, pins);
-            if (opts.loop_region and !spec.ok) {
-                pins = selectPins(ops_in, 7);
+            spec = if (opts.no_spec) SpecSel{} else computeSpec(ops_in, pins);
+            if (!opts.no_spec and opts.loop_region and !spec.ok) {
+                pins = selectPins(ops_in, base_pins);
                 spec = computeSpec(ops_in, pins);
             }
         }
     }
-    var host_maps: [32][14]u8 = undefined;
+    var host_maps: [32][15]u8 = undefined;
     var host_nchunks_opt: usize = nchunks;
     if (hostptr) {
         host_nchunks_opt = optimizeHostMaps(ops_in, const_before, pins.slots, host_max_pins, &host_maps);
@@ -5451,7 +6164,8 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
         .pin_slots = pins.slots,
         .pin_written = pins.written,
         .pin_count = pins.count,
-        .use_cache = opts.chain and nmem >= 3 and has_sp,
+        .use_cache = false,
+        .hoist_tlb = opts.chain and nmem >= 4 and !hostptr and !spec.ok,
         .has_mem = nmem > 0,
         .loop_flags_dead = loop_flags_dead,
         .ops_slice = ops_in,
@@ -5465,7 +6179,8 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
         .no_chain_exit = hostptr,
         .abs_slots = hostptr,
         .slot_addr = opts.slot_addr,
-        .pin_has_rsp = hostptr and host_max_pins == 14,
+        .pin_has_rsp = hostptr and host_max_pins >= 14,
+        .rcx_pinned = hostptr and host_max_pins >= 15,
         .head_slots = pins.slots,
         .head_wo_mask = blk: {
             var m: u32 = 0;
@@ -5480,6 +6195,16 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
     if (opts.chain) {
         try e.emitPrologue();
         e.entry_off = e.pos;
+        if (e.hoist_tlb) {
+            if (e.rip_rt) {
+                try e.loadRip64(R13, @offsetOf(Runtime, "tlb_r"));
+                try e.loadRip64(R14, @offsetOf(Runtime, "tlb_w"));
+            } else {
+                try e.movImm64(RAX, e.rt_addr);
+                try e.loadMem64(R13, RAX, @offsetOf(Runtime, "tlb_r"));
+                try e.loadMem64(R14, RAX, @offsetOf(Runtime, "tlb_w"));
+            }
+        }
         if (e.pin_count > 0 and !hostptr) try e.loadPins();
         // Charge this block's guest instructions against the budget left in
         // runtime.left; on underflow the cold stub adds it back and returns
@@ -5503,8 +6228,7 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
                 try e.leaSumDisp(R8, breg, R14, g.min_off);
                 try e.aluRI(7, R8, @intCast(g.limit), true);
                 const rja = try e.jcc(0x87);
-                const sref: i64 = if (opts.loop_region) @as(i64, opts.ninsn) - @as(i64, opts.region_first_ninsn) else 0;
-                try e.addEdgePatch(rja, start_pc, exit_handback_base, 0, sref);
+                try e.addEdgePatch(rja, start_pc, 5, 0, @intCast(opts.ninsn));
                 e.patches[e.npatch - 1].no_spill = true;
             }
             try e.aluRR(0x01, RAX, R13, true); // sp host pointer
@@ -5518,12 +6242,45 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
                 const g = e.spec_groups[gi];
                 try e.leaSumDisp(RCX, Emitter.pin_regs[g.pin_index], R14, g.min_off);
                 try e.aluRI(7, RCX, @intCast(g.limit), true);
-                const rja = try e.jcc(0x87); // ja fail -> handback before op 0
-                const sref: i64 = if (opts.loop_region) @as(i64, opts.ninsn) - @as(i64, opts.region_first_ninsn) else 0;
-                try e.addEdgePatch(rja, start_pc, exit_handback_base, 0, sref);
+                const rja = try e.jcc(0x87); // ja fail -> switch to no-spec fallback
+                try e.addEdgePatch(rja, start_pc, 5, 0, @intCast(opts.ninsn));
+                e.patches[e.npatch - 1].no_spill = true;
             }
         }
-        if (opts.loop_region) e.loop_body_pos = e.pos;
+        if (opts.loop_region) {
+            const direct_head = hostptr and e.loop_flags_dead and have_bmi2;
+            var head_jmp_rel: usize = 0;
+            const lalign: usize = if (len > 400) 4096 else 64;
+            if (direct_head) {
+                head_jmp_rel = try e.jmpRel32();
+            }
+            while (((@intFromPtr(e.buf.ptr) + e.pos) & (lalign - 1)) != 0) try e.byte(0x90);
+            if (direct_head) {
+                e.loop_head_pos = e.pos;
+                var tail_map = host_maps[0];
+                if (host_nchunks_opt > 0) tail_map = host_maps[host_nchunks_opt - 1];
+                const save_slots = e.pin_slots;
+                const save_written = e.pin_written;
+                const save_count = e.pin_count;
+                const save_fl = e.fl_native;
+                e.pin_slots = tail_map;
+                e.pin_count = host_max_pins;
+                for (0..15) |ti| {
+                    const sl = tail_map[ti];
+                    e.pin_written[ti] = sl != 255 and sl != 31 and sl != 29;
+                }
+                e.fl_native = true;
+                try e.emitLoopBackEx(false);
+                e.fl_native = save_fl;
+                e.pin_slots = save_slots;
+                e.pin_written = save_written;
+                e.pin_count = save_count;
+                e.loop_body_pos = e.pos;
+                e.patchRelTo(head_jmp_rel, e.loop_body_pos);
+            } else {
+                e.loop_body_pos = e.pos;
+            }
+        }
     }
     var pc = start_pc;
     var seg_end: usize = if (hostptr) chunk_bound(0, nchunks, len) else len;
@@ -5537,7 +6294,7 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
             const old_count = e.pin_count;
             var next: PinSel = .{ .count = host_max_pins };
             var mi: usize = 0;
-            while (mi < 14) : (mi += 1) {
+            while (mi < 15) : (mi += 1) {
                 next.slots[mi] = if (seg_idx < host_nchunks_opt) host_maps[seg_idx][mi] else 255;
             }
             // Spill dirty pins whose host register takes a different slot,
@@ -5562,7 +6319,7 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
             }
             // Conservative dirty state for all non-base pins.
             bi = 0;
-            while (bi < 14) : (bi += 1) {
+            while (bi < 15) : (bi += 1) {
                 const sl = next.slots[bi];
                 next.written[bi] = sl != 255 and sl != 31 and sl != 29;
             }
@@ -5600,9 +6357,9 @@ pub fn compileBlockEx(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64,
         const p = e.patches[pi];
         const rel: i32 = @intCast(@as(i64, @intCast(e.pos)) - (@as(i64, @intCast(p.rel_pos)) + 4));
         std.mem.writeInt(u32, e.buf[p.rel_pos..][0..4], @bitCast(rel), .little);
-        try e.emitEdgeStub(p.imm, p.code, p.entry, p.refund, p.const_snap, p.no_spill, p.flush_native, p.saved_flags_rax);
+        try e.emitEdgeStub(p.imm, p.code, p.entry, p.refund, p.const_snap, p.no_spill, p.flush_native, p.saved_flags_rax, p.xmm_flags);
     }
-    return .{ .len = e.pos, .entry_off = e.entry_off, .no_chain = hostptr };
+    return .{ .len = e.pos, .entry_off = e.entry_off, .no_chain = hostptr, .needs_fallback = e.spec_mode and !hostptr };
 }
 
 pub fn compileBlock(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64) EmitError!usize {
