@@ -6,6 +6,10 @@ const std = @import("std");
 const t = std.testing;
 const sys = @import("sysmachine.zig");
 
+test {
+    _ = @import("virtio_blk.zig");
+}
+
 test "Image header: parses ARMd fields" {
     var h: [64]u8 = @splat(0);
     h[56] = 'A';
