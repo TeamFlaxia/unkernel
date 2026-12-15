@@ -62,4 +62,38 @@ pub const Priv = extern struct {
     stop_tier: u32 = 0,
     _stop_pad: u32 = 0,
     stop_block: u64 = 0,
+    /// EL1 state (E0-a first slice; see El1State). Written only while
+    /// `el1.el1_active`; the host (tests, later the frontend) turns EL1 on
+    /// by setting `cpu.priv.a64.el1.el1_active = true` (the fields are pub).
+    el1: El1State = .{},
+};
+
+/// EL1 architectural state, emulator-private (not part of struct kw_regs,
+/// whose 800-byte layout is ABI-locked in run.zig). E0-a scope: plain
+/// storage for the EL1 system registers MRS/MSR can reach, the exception
+/// link/pstate pair (ELR_EL1/SPSR_EL1), the banked stack pointers and
+/// DAIF. SCTLR_EL1/TTBR0_EL1/TTBR1_EL1/TCR_EL1/MAIR_EL1 are stored only:
+/// translation still uses the Sv48 walker and `Cpu.pgd`, so writing them
+/// has no effect on how addresses translate yet (later E0 slices).
+///
+/// SP model (simplification): `Regs.sp` always holds the current EL's
+/// stack pointer. Exception entry EL0->EL1 copies it to `sp_el0` and
+/// loads `sp_el1`; ERET copies the live SP back to `sp_el1` and restores
+/// `sp_el0` when returning to EL0 (or when SPSR_EL1.SPSel = 0 selects
+/// SP_EL0). `daif` holds DAIF bits (SPSR_EL1[9:6]) as a 4-bit value;
+/// 0 after kw_cpu_init until MSR DAIFSet/Clr or an SPSR_EL1 write sets it.
+pub const El1State = extern struct {
+    elr_el1: u64 = 0,
+    spsr_el1: u64 = 0,
+    sp_el1: u64 = 0,
+    sp_el0: u64 = 0,
+    vbar_el1: u64 = 0,
+    sctlr_el1: u64 = 0,
+    ttbr0_el1: u64 = 0,
+    ttbr1_el1: u64 = 0,
+    tcr_el1: u64 = 0,
+    mair_el1: u64 = 0,
+    daif: u32 = 0,
+    current_el: u32 = 0,
+    el1_active: bool = false,
 };
