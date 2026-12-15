@@ -1424,29 +1424,62 @@ pub const System = struct {
         var tpidrro_patched: usize = 0;
         var off: usize = text_start & ~@as(usize, 3);
         const text_end = @min(text_start + text_len, self.buf.len);
+        const V = @Vector(8, u32);
+        const v_id_p: V = @splat(0xd538_0000);
+        const v_id_m: V = @splat(0xffff_f000);
+        const v_sp_m: V = @splat(0xffff_ffe0);
+        const v_sp_p1: V = @splat(0xd538_4100);
+        const v_sp_p2: V = @splat(0xd518_4100);
+        const v_tp_p1: V = @splat(0xd53b_d060);
+        const v_tp_p2: V = @splat(0xd51b_d060);
+        while (off + 32 <= text_end) : (off += 32) {
+            const v: V = @bitCast(self.buf[off..][0..32].*);
+            const hit = @reduce(.Or, ((v & v_id_m) == v_id_p) | ((v & v_sp_m) == v_sp_p1) | ((v & v_sp_m) == v_sp_p2) | ((v & v_sp_m) == v_tp_p1) | ((v & v_sp_m) == v_tp_p2));
+            if (!hit) continue;
+            const seg_end = off + 32;
+            var w = off;
+            while (w < seg_end) : (w += 4) {
+                const inst = rd32le(self.buf[w .. w + 4]);
+                if ((inst & 0xffff_f000) == 0xd538_0000) {
+                    const crn = (inst >> 12) & 0xf;
+                    const crm = (inst >> 8) & 0xf;
+                    if (crn == 0 and crm >= 2 and crm <= 7) {
+                        wr32le(self.buf[w .. w + 4], inst | (0xf << 12));
+                        id_patched += 1;
+                        if (self.verbose) elog("[sys] patched ID MRS @0x{x} inst=0x{x}\n", .{ kernel_load_pa + (w - koff), inst });
+                    }
+                }
+                if (((inst & 0xffff_ffe0) == 0xd538_4100) or ((inst & 0xffff_ffe0) == 0xd518_4100)) {
+                    const ni = (inst & ~@as(u32, 0xf << 12)) | (0xf << 12);
+                    wr32le(self.buf[w .. w + 4], ni);
+                    sp0_patched += 1;
+                    if (self.verbose) elog("[sys] patched SP_EL0 @0x{x} inst=0x{x}\n", .{ kernel_load_pa + (w - koff), inst });
+                }
+                if (((inst & 0xffff_ffe0) == 0xd53b_d060) or ((inst & 0xffff_ffe0) == 0xd51b_d060)) {
+                    const ni = (inst & ~@as(u32, 0xf << 12)) | (0xf << 12);
+                    wr32le(self.buf[w .. w + 4], ni);
+                    tpidrro_patched += 1;
+                    if (self.verbose) elog("[sys] patched TPIDRRO_EL0 @0x{x} inst=0x{x}\n", .{ kernel_load_pa + (w - koff), inst });
+                }
+            }
+        }
         while (off + 4 <= text_end) : (off += 4) {
             const inst = rd32le(self.buf[off .. off + 4]);
             if ((inst & 0xffff_f000) == 0xd538_0000) {
                 const crn = (inst >> 12) & 0xf;
                 const crm = (inst >> 8) & 0xf;
                 if (crn == 0 and crm >= 2 and crm <= 7) {
-                    // Move CRn 0 -> 15 (unallocated sysreg, rejected by core).
                     wr32le(self.buf[off .. off + 4], inst | (0xf << 12));
                     id_patched += 1;
                     if (self.verbose) elog("[sys] patched ID MRS @0x{x} inst=0x{x}\n", .{ kernel_load_pa + (off - koff), inst });
                 }
             }
-            // SP_EL0 (S3_0_C4_C1_0) MRS/MSR: core/E0-a maps this encoding to
-            // SP_EL1. Redirect to CRn 15 so our illegal path handles it.
             if (((inst & 0xffff_ffe0) == 0xd538_4100) or ((inst & 0xffff_ffe0) == 0xd518_4100)) {
                 const ni = (inst & ~@as(u32, 0xf << 12)) | (0xf << 12);
                 wr32le(self.buf[off .. off + 4], ni);
                 sp0_patched += 1;
                 if (self.verbose) elog("[sys] patched SP_EL0 @0x{x} inst=0x{x}\n", .{ kernel_load_pa + (off - koff), inst });
             }
-            // TPIDRRO_EL0 (S3_3_C13_C0_3): core reads it as constant 0 (EL0
-            // view), but KPTI's entry trampoline uses it to stash/restore
-            // x30. Redirect to an unallocated encoding handled below.
             if (((inst & 0xffff_ffe0) == 0xd53b_d060) or ((inst & 0xffff_ffe0) == 0xd51b_d060)) {
                 const ni = (inst & ~@as(u32, 0xf << 12)) | (0xf << 12);
                 wr32le(self.buf[off .. off + 4], ni);
