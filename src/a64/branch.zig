@@ -10,9 +10,14 @@
 //! registers Linux emulates for EL0 (`idReg`).
 //!
 //! ILLEGAL: HVC, SMC, HLT, DCPS, ERET, DRPS, UDF (decode.zig), the PAC
-//! branch forms (BRAA, RETAA, ...), MSR (immediate) PSTATE fields, SYSL,
-//! SB, DSB nXS, and every system register or SYS operation not listed in
-//! `sysreg` and `sysOp`.
+//! branch forms (BRAA, RETAA, ...), MSR (immediate) PSTATE fields other
+//! than DAIFSet/DAIFClr in EL1 mode, SYSL, SB, DSB nXS, and every system
+//! register or SYS operation not listed in `sysreg` and `sysOp`.
+//!
+//! E0-a EL1 slice (`state.El1State`, gated on `el1_active`, off by
+//! default so EL0 behaviour is unchanged): MRS/MSR of the EL1 system
+//! registers in `el1Reg`, and MSR-immediate DAIFSet/DAIFClr. EL1
+//! translation (TTBR/TCR/SCTLR/MAIR) is storage only.
 
 const c = @import("common.zig");
 const core = @import("../cpu/core.zig");
@@ -101,6 +106,19 @@ fn system(s: c.St, inst: u32) c.Error!c.Exit {
                 6 => {}, // ISB: nothing is fetched ahead
                 else => return c.ill(s, inst), // DSB nXS (FEAT_XS), TCOMMIT, SB (FEAT_SB), unallocated
             },
+            // MSR (immediate) PSTATE: DAIFSet (op2 = 6) / DAIFClr
+            // (op2 = 7), CRm = imm4. EL1 mode only; everything else in
+            // this space (SPSEL, PAN, SSBS, ...) stays ILLEGAL, as do
+            // DAIFSet/Clr themselves while EL1 mode is off.
+            4 => {
+                const e = &s.priv().el1;
+                if (!e.el1_active) return c.ill(s, inst);
+                switch (op2) {
+                    6 => e.daif |= crm,
+                    7 => e.daif &= ~crm,
+                    else => return c.ill(s, inst),
+                }
+            },
             else => return c.ill(s, inst),
         }
         return .next;
@@ -110,6 +128,51 @@ fn system(s: c.St, inst: u32) c.Error!c.Exit {
         return sysOp(s, inst, op1, crn, crm, op2, rt);
     }
     // op0 = 2 (debug registers: Linux traps EL0 DCC access) or 3: MRS / MSR (register)
+    // E0-a: the EL1 system registers, while EL1 mode is on (the EL0
+    // access check is not modelled yet: the gate is el1_active alone).
+    // While it is off these encodings fall through to `sysreg`, which
+    // does not list them, so they stay ILLEGAL exactly as before.
+    if (s.priv().el1.el1_active) {
+        if (el1Reg(op0, op1, crn, crm, op2)) |r| {
+            const e = &s.priv().el1;
+            if (l) {
+                // MRS SP_EL1 at EL1 reads the live SP (regs.sp); at EL0
+                // it reads the banked value a later entry will load.
+                const val: u64 = switch (r) {
+                    .vbar_el1 => e.vbar_el1,
+                    .elr_el1 => e.elr_el1,
+                    .spsr_el1 => e.spsr_el1,
+                    .sp_el1 => if (e.current_el == 1) s.r.sp else e.sp_el1,
+                    .sctlr_el1 => e.sctlr_el1,
+                    .ttbr0_el1 => e.ttbr0_el1,
+                    .ttbr1_el1 => e.ttbr1_el1,
+                    .tcr_el1 => e.tcr_el1,
+                    .mair_el1 => e.mair_el1,
+                };
+                c.setX(s, rt, val);
+            } else {
+                const x = c.xr(s, rt);
+                switch (r) {
+                    .vbar_el1 => e.vbar_el1 = x,
+                    .elr_el1 => e.elr_el1 = x,
+                    .spsr_el1 => {
+                        e.spsr_el1 = x;
+                        e.daif = @truncate((x >> 6) & 0xf);
+                    },
+                    .sp_el1 => {
+                        e.sp_el1 = x;
+                        if (e.current_el == 1) s.r.sp = x;
+                    },
+                    .sctlr_el1 => e.sctlr_el1 = x,
+                    .ttbr0_el1 => e.ttbr0_el1 = x,
+                    .ttbr1_el1 => e.ttbr1_el1 = x,
+                    .tcr_el1 => e.tcr_el1 = x,
+                    .mair_el1 => e.mair_el1 = x,
+                }
+            }
+            return .next;
+        }
+    }
     const v = sysreg(op0, op1, crn, crm, op2) orelse return c.ill(s, inst);
     if (l) {
         if (v == .cntvct_el0) {
@@ -244,6 +307,28 @@ fn sysreg(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) ?SysReg {
 }
 fn enc(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) u32 {
     return (op0 << 14) | (op1 << 11) | (crn << 7) | (crm << 3) | op2;
+}
+
+const El1Reg = enum { vbar_el1, elr_el1, spsr_el1, sp_el1, sctlr_el1, ttbr0_el1, ttbr1_el1, tcr_el1, mair_el1 };
+
+/// The EL1 system registers of E0-a, by (op0, op1, CRn, CRm, op2) -- all
+/// S3_0 (op0 = 3, op1 = 0): VBAR_EL1 C12/C0/0, ELR_EL1 C4/C0/1,
+/// SPSR_EL1 C4/C0/0, SP_EL1 C4/C1/0, SCTLR_EL1 C1/C0/0, TTBR0_EL1
+/// C2/C0/0, TTBR1_EL1 C2/C0/1, TCR_EL1 C2/C0/2, MAIR_EL1 C10/C2/0.
+/// None of them is in the EL0 `sysreg` list, so there is no overlap.
+fn el1Reg(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) ?El1Reg {
+    return switch (enc(op0, op1, crn, crm, op2)) {
+        enc(3, 0, 12, 0, 0) => .vbar_el1,
+        enc(3, 0, 4, 0, 1) => .elr_el1,
+        enc(3, 0, 4, 0, 0) => .spsr_el1,
+        enc(3, 0, 4, 1, 0) => .sp_el1,
+        enc(3, 0, 1, 0, 0) => .sctlr_el1,
+        enc(3, 0, 2, 0, 0) => .ttbr0_el1,
+        enc(3, 0, 2, 0, 1) => .ttbr1_el1,
+        enc(3, 0, 2, 0, 2) => .tcr_el1,
+        enc(3, 0, 10, 2, 0) => .mair_el1,
+        else => null,
+    };
 }
 
 /// SYS: the cache maintenance EL0 may use (Linux sets SCTLR_EL1.UCI and
