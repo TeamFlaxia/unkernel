@@ -10,6 +10,10 @@ test {
     _ = @import("virtio_blk.zig");
 }
 
+test {
+    _ = @import("bootconfig.zig");
+}
+
 test "Image header: parses ARMd fields" {
     var h: [64]u8 = @splat(0);
     h[56] = 'A';
