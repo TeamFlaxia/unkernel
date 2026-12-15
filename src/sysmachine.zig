@@ -213,7 +213,7 @@ pub const DtbConfig = struct {
     mem_size: u64,
     initrd_start: u64,
     initrd_end: u64,
-    bootargs: []const u8 = "console=ttyAMA0 earlycon=pl011,0x09000000 nokaslr panic=-1",
+    bootargs: []const u8 = "console=ttyAMA0 earlycon=pl011,0x09000000 nokaslr norandmaps cryptomgr.notests=1 ima_appraise=off lsm=capability init_on_alloc=0 init_on_free=0 cma=0 quiet loglevel=0 initcall_blacklist=jent_mod_init,init_kprobe_trace,init_user_buckets,init_msg_buckets,bpf_tcp_ca_kfunc_init,param_sysfs_builtin_init,load_system_certificate_list,oom_init,ksm_init,devfreq_init,dax_core_init,bpf_dummy_struct_ops_init,slab_late_init,inet_init,inet6_init,sysctl_ipv4_init,inet_blackhole_dev_init,dnotify_init,eventpoll_init,userfaultfd_init,fsverity_init,io_uring_init,mousedev_init,atkbd_init,pty_init,init_pipe_fs,init_mqueue_fs,init_hugetlbfs_fs,blake2s_mod_init,fscrypt_init,fuse_init,backing_aio_init,dquot_init,crypto_kdf108_init,iomap_buffered_init,perf_event_sysfs_init,psci_idle_init,aio_setup,clockevents_init_sysfs,snapshot_device_init,udmabuf_dev_init,clk_debug_init,memory_tier_late_init,cpu_latency_qos_init,throtl_init,init_dax_wait_table,bpf_kfunc_init,bpf_global_ma_init,cpumask_kfunc_init,digsig_init,init_root_keyring,init_evm,init_ima,init_encrypted,hwrng_modinit,crc_t10dif_mod_init,crc64_rocksoft_mod_init,crypto_algapi_init panic=-1",
 };
 
 fn propZ(d: *DtbBuilder, name: []const u8, s: []const u8) !void {
@@ -444,7 +444,7 @@ pub const System = struct {
     exit_code: u8 = 1,
     started_ns: u64 = 0,
     timeout_ns: u64 = 60_000_000_000,
-    slice_budget: u64 = 200_000,
+    slice_budget: u64 = 100_000_000_000,
     log_lines: usize = 0,
     console_bytes: usize = 0,
     seen_sysreg: [128]u32 = @splat(0),
@@ -1570,7 +1570,7 @@ pub const System = struct {
             const kind: core.Kind = @enumFromInt(ev);
             switch (kind) {
                 .budget => {
-                    if ((slices & 0xff) == 0) self.updateTimer();
+                    self.updateTimer();
                     if (self.irq_flag != 0) {
                         self.irq_flag = 0;
                         _ = self.injectPendingIrq();
