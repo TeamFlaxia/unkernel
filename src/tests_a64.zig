@@ -12,4 +12,5 @@ test {
     _ = @import("a64/jit/emit.zig");
     _ = @import("a64/jit/tests.zig");
     _ = @import("el1_test.zig");
+    _ = @import("jitx86_test.zig");
 }
