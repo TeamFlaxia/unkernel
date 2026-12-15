@@ -9,16 +9,16 @@
 //! (retired instructions, see `finishCounter`), CNTFRQ_EL0 and the ID
 //! registers Linux emulates for EL0 (`idReg`).
 //!
-//! ILLEGAL: HVC, SMC, HLT, DCPS, ERET, DRPS, UDF (decode.zig), the PAC
+//! ILLEGAL: HVC, SMC, HLT, DCPS, DRPS, UDF (decode.zig), the PAC
 //! branch forms (BRAA, RETAA, ...), MSR (immediate) PSTATE fields other
 //! than DAIFSet/DAIFClr in EL1 mode, SYSL, SB, DSB nXS, and every system
 //! register or SYS operation not listed in `sysreg` and `sysOp`.
 //!
 //! E0-a EL1 slice (`state.El1State`, gated on `el1_active`, off by
 //! default so EL0 behaviour is unchanged): MRS/MSR of the EL1 system
-//! registers in `el1Reg`, MSR-immediate DAIFSet/DAIFClr, and SVC from EL0
-//! taken to VBAR_EL1+0 instead of exiting to the host. EL1 translation
-//! (TTBR/TCR/SCTLR/MAIR) is storage only.
+//! registers in `el1Reg`, MSR-immediate DAIFSet/DAIFClr, SVC from EL0
+//! taken to VBAR_EL1+0 instead of exiting to the host, and ERET from
+//! EL1. EL1 translation (TTBR/TCR/SCTLR/MAIR) is storage only.
 
 const std = @import("std");
 const c = @import("common.zig");
@@ -62,6 +62,10 @@ fn condBranch(s: c.St, inst: u32) c.Exit {
 }
 
 fn branchReg(s: c.St, inst: u32) c.Exit {
+    // ERET (only the base encoding in E0-a; ERETAA/ERETABAA stay ILLEGAL):
+    // a `generic` op in the tier, so it shares the SVC-to-EL1 return
+    // discipline (see svcToEl1).
+    if (inst == 0xd69f_03e0) return eret(s, inst);
     // opc<24:21> op2<20:16> = 11111, op3<15:10> = 0, op4<4:0> = 0
     if (inst & 0x001f_fc1f != 0x001f_0000) return c.ill(s, inst);
     const target = c.xr(s, c.rn(inst));
@@ -105,6 +109,22 @@ fn svc(s: c.St, inst: u32) c.Exit {
     // NZCV is not touched: the handler sees the EL0 flags, and ERET
     // restores them from SPSR_EL1 if the handler changed them.
     return redirect(s, inst, e.vbar_el1);
+}
+
+/// ERET: restore PSTATE from SPSR_EL1 and jump to ELR_EL1. Only in EL1
+/// mode at EL1; anything else stays ILLEGAL, exactly as before E0-a.
+fn eret(s: c.St, inst: u32) c.Exit {
+    const e = &s.priv().el1;
+    if (!e.el1_active or e.current_el != 1) return c.ill(s, inst);
+    const spsr = e.spsr_el1;
+    s.r.nzcv = (s.r.nzcv & ~@as(u32, 0xf000_0000)) | (@as(u32, @truncate(spsr)) & 0xf000_0000);
+    e.daif = @truncate((spsr >> 6) & 0xf);
+    const to_el: u64 = (spsr >> 2) & 3;
+    const spsel = (spsr >> 4) & 1 != 0;
+    e.sp_el1 = s.r.sp; // the handler's SP adjustments persist
+    if (to_el == 0 or !spsel) s.r.sp = e.sp_el0;
+    e.current_el = @truncate(to_el);
+    return redirect(s, inst, e.elr_el1);
 }
 
 /// Retire an instruction that transfers control to `target` in EL1 mode
