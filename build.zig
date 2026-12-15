@@ -268,6 +268,18 @@ pub fn build(b: *std.Build) void {
     unit_a64_wasm_busy.has_side_effects = true;
     const test_step = b.step("test", "Run the A64 unit tests (native, and wasm64 with the JIT) and the A64 guests (native, wasm64, wasm64 with the JIT) against qemu-aarch64");
     test_step.dependOn(&b.addRunArtifact(unit_a64).step);
+    if (sysmachine_supported) {
+        const unit_sys = b.addTest(.{
+            .name = "sys-unit",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/sysmachine_test.zig"),
+                .target = native,
+                .optimize = optimize,
+                .imports = &.{ .{ .name = "kw_h", .module = kw_h_native }, .{ .name = "kwemu_options", .module = kw_opts_mod } },
+            }),
+        });
+        test_step.dependOn(&b.addRunArtifact(unit_sys).step);
+    }
     test_step.dependOn(&unit_a64_wasm_run.step);
     test_step.dependOn(&unit_a64_wasm_nosimd.step);
     test_step.dependOn(&unit_a64_wasm_nofma.step);
