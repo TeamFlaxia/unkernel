@@ -1248,7 +1248,7 @@ pub const System = struct {
                     const v44 = raw & 0x0000_0fff_ffff_ffff;
                     const vpn = if ((v44 & (@as(u64, 1) << 43)) != 0) v44 | 0xffff_f000_0000_0000 else v44;
                     self.cpu.flushRange(vpn << 12, (vpn << 12) +% 0x1000);
-                    if (self.jit) |j| j.invalidateChains();
+                    if (self.jit) |j| j.invalidateRange(vpn << 12, (vpn << 12) +% 0x1000);
                 } else {
                     self.flushTlbs();
                 }
@@ -1258,6 +1258,7 @@ pub const System = struct {
                 if (crm == 5 and op2 == 1) { // IC IVAU
                     const va = getX(&self.regs, rt);
                     self.cpu.icInvalidate(va);
+                    if (self.jit) |j| j.invalidateRange(va & ~@as(u64, page_size - 1), (va & ~@as(u64, page_size - 1)) +% page_size);
                     return true;
                 }
                 if (crm == 4 and op2 == 1) { // DC ZVA
