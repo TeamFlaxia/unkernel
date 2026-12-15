@@ -6372,7 +6372,7 @@ pub fn compileBlock(in_ops: []const Op, buf: []u8, start_pc: u64, end_pc: u64) E
 // ---------------------------------------------------------------------------
 
 const pool_size: usize = 64 << 20;
-const nsets: usize = 1 << 16;
+const nsets: usize = 1 << 14;
 const nways: usize = 2;
 const chain_limit: u32 = 64;
 
@@ -6389,10 +6389,13 @@ const Entry = struct {
     _pad: [3]u8 = .{ 0, 0, 0 },
     count: u32 = 0,
     epoch: u32 = 0,
-    bad_op: u8 = 0,
-    bad_aux: u32 = 0,
 };
-const EntrySet = struct { e: [nways]Entry, victim: u8 = 0 };
+const EntrySet = struct {
+    e: [nways]Entry,
+    fb: [nways]u64 = .{ 0, 0 },
+    fbc: [nways]u64 = .{ 0, 0 },
+    victim: u8 = 0,
+};
 
 fn blockHash(ops_slice: []const Op, end_pc: u64, ninsn: u16) u64 {
     var h = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(ops_slice));
@@ -6493,7 +6496,7 @@ pub const Jit = struct {
     pool: []u8,
     used: usize = 0,
     sets: []EntrySet,
-    threshold: u32 = 16,
+    threshold: u32 = 32,
     verbose: bool = false,
     // stats
     lookups: u64 = 0,
@@ -6508,6 +6511,7 @@ pub const Jit = struct {
     chain_epoch: u32 = 1,
     rip_rt: bool = false,
     chain_breaks: u64 = 0,
+    code_pages: [1024]u64 = .{0} ** 1024,
     last_need: u16 = 0,
     last_region: bool = false,
     last_abs: bool = false,
@@ -6539,7 +6543,7 @@ pub const Jit = struct {
 
     inline fn setOf(pc: u64) usize {
         const h = (pc >> 2) *% 0x9e37_79b9_7f4a_7c15;
-        return @intCast(h >> (64 - 16));
+        return @intCast(h >> (64 - 14));
     }
 
     pub fn setSystemAddrs(self: *Jit, tpidr_el1: u64, tpidrro: u64, cpacr: u64) void {
@@ -6549,6 +6553,33 @@ pub const Jit = struct {
         runtime.cpacr_ptr = cpacr;
     }
 
+    fn markCodePage(self: *Jit, pc: u64) void {
+        const pg: usize = @intCast((pc >> 12) & 0xffff);
+        self.code_pages[pg >> 6] |= @as(u64, 1) << @intCast(pg & 63);
+    }
+    fn hasCodePage(self: *const Jit, pc: u64) bool {
+        const pg: usize = @intCast((pc >> 12) & 0xffff);
+        return (self.code_pages[pg >> 6] & (@as(u64, 1) << @intCast(pg & 63))) != 0;
+    }
+    pub fn invalidateRange(self: *Jit, start: u64, end: u64) void {
+        if (end <= start) return;
+        var p = start >> 12;
+        const pe = (end - 1) >> 12;
+        var touched = false;
+        while (true) {
+            if (self.hasCodePage(p << 12)) {
+                touched = true;
+                break;
+            }
+            if (p == pe) break;
+            p += 1;
+            if (end - start > (1 << 24)) {
+                touched = true;
+                break;
+            }
+        }
+        if (touched) self.invalidateChains();
+    }
     fn bumpEpoch(self: *Jit) void {
         self.chain_epoch +%= 1;
         if (self.chain_epoch == 0) self.chain_epoch = 1;
@@ -6591,7 +6622,7 @@ pub const Jit = struct {
         return blockHash(arena[at..][0..b.n], b.end_pc, b.ninsn);
     }
 
-    const Compiled = struct { code: u64, chain_code: u64, hash: u64, region_ninsn: u16 };
+    const Compiled = struct { code: u64, chain_code: u64, hash: u64, region_ninsn: u16, fallback_code: u64 = 0, fallback_chain_code: u64 = 0 };
 
     fn compileInto(self: *Jit, cpu: *Cpu, pc: u64, b: *const Block) ?Compiled {
         var first_buf: [80]Op = undefined;
@@ -6611,6 +6642,9 @@ pub const Jit = struct {
         var verbose_ninsn = first_ninsn;
         var verbose_end = first_end;
         var done = false;
+        var fb_code: u64 = 0;
+        var fb_chain: u64 = 0;
+        var fb_end: usize = 0;
         var reg_buf: [max_region_ops]Op = undefined;
         last_error_op = null;
         if (buildRegionOps(cpu, pc, first_buf[0..first_n], first_end, first_ninsn, &reg_buf)) |ri| {
@@ -6623,6 +6657,25 @@ pub const Jit = struct {
                 verbose_ninsn = ri.ninsn;
                 verbose_end = ri.end_pc;
                 done = true;
+                if (r.no_chain) {
+                    const fb_start = (start + r.len + 15) & ~@as(usize, 15);
+                    if (fb_start + 16 < self.pool.len) {
+                        if (compileBlockEx(reg_buf[0..ri.nops], self.pool[fb_start..], pc, ri.end_pc, .{ .chain = true, .rip_rt = self.rip_rt, .jit = self, .ninsn = ri.ninsn, .loop_region = true, .region_first_ninsn = first_ninsn, .no_hostptr = true, .no_spec = true })) |fb| {
+                            fb_code = @intFromPtr(self.pool.ptr) + fb_start;
+                            fb_chain = if (fb.no_chain) 0 else fb_code + fb.entry_off;
+                            fb_end = (fb_start + fb.len + 15) & ~@as(usize, 15);
+                        } else |_| {}
+                    }
+                } else if (r.needs_fallback) {
+                    const fb_start = (start + r.len + 15) & ~@as(usize, 15);
+                    if (fb_start + 16 < self.pool.len) {
+                        if (compileBlockEx(reg_buf[0..ri.nops], self.pool[fb_start..], pc, ri.end_pc, .{ .chain = true, .rip_rt = self.rip_rt, .jit = self, .ninsn = ri.ninsn, .loop_region = true, .region_first_ninsn = first_ninsn, .no_hostptr = true, .no_spec = true })) |fb| {
+                            fb_code = @intFromPtr(self.pool.ptr) + fb_start;
+                            fb_chain = if (fb.no_chain) 0 else fb_code + fb.entry_off;
+                            fb_end = (fb_start + fb.len + 15) & ~@as(usize, 15);
+                        } else |_| {}
+                    }
+                }
             } else |_| {}
         }
         if (!done) {
@@ -6638,9 +6691,20 @@ pub const Jit = struct {
             };
             out_hash = blockHash(first_buf[0..first_n], first_end, first_ninsn);
             out_region_ninsn = 0;
+            if (res.needs_fallback) {
+                const fb_start = (start + res.len + 15) & ~@as(usize, 15);
+                if (fb_start + 16 < self.pool.len) {
+                    if (compileBlockEx(first_buf[0..first_n], self.pool[fb_start..], pc, first_end, .{ .chain = true, .rip_rt = self.rip_rt, .jit = self, .ninsn = first_ninsn, .no_spec = true })) |fb| {
+                        fb_code = @intFromPtr(self.pool.ptr) + fb_start;
+                        fb_chain = if (fb.no_chain) 0 else fb_code + fb.entry_off;
+                        fb_end = (fb_start + fb.len + 15) & ~@as(usize, 15);
+                    } else |_| {}
+                }
+            }
         }
-        const end = start + res.len;
+        var end = start + res.len;
         if (end > self.pool.len) return null;
+        if (fb_end > end) end = fb_end;
         self.used = (end + 15) & ~@as(usize, 15);
         if (self.verbose) {
             var dbuf: [256]u8 = undefined;
@@ -6649,11 +6713,30 @@ pub const Jit = struct {
         }
         const base = @intFromPtr(self.pool.ptr) + start;
         const ccode: u64 = if (res.no_chain) 0 else base + res.entry_off;
-        return .{ .code = base, .chain_code = ccode, .hash = out_hash, .region_ninsn = out_region_ninsn };
+        return .{ .code = base, .chain_code = ccode, .hash = out_hash, .region_ninsn = out_region_ninsn, .fallback_code = fb_code, .fallback_chain_code = fb_chain };
     }
 
     /// Look up / compile the block at `pc`; returns compiled code pointer or null
     /// for interpreter fallback.
+    fn resolveFast(self: *Jit, cpu: *Cpu, pc: u64) ?u64 {
+        const set = &self.sets[setOf(pc)];
+        var en: *Entry = undefined;
+        if (set.e[0].state != 0 and set.e[0].pc == pc) {
+            en = &set.e[0];
+        } else if (set.e[1].state != 0 and set.e[1].pc == pc) {
+            en = &set.e[1];
+        } else return null;
+        if (en.state != 2) return null;
+        const cur_gen = cpu.execGenOf(pc);
+        if (en.gen != cur_gen) return null;
+        self.lookups += 1;
+        en.epoch = self.chain_epoch;
+        self.compiled_execs += 1;
+        self.last_need = if (en.region_ninsn != 0) en.region_ninsn else en.ninsn;
+        self.last_region = en.region_ninsn != 0;
+        self.last_abs = en.chain_code == 0;
+        return en.code;
+    }
     fn resolve(self: *Jit, cpu: *Cpu, pc: u64, b: *const Block) ?u64 {
         self.lookups += 1;
         const set = &self.sets[setOf(pc)];
@@ -6686,12 +6769,17 @@ pub const Jit = struct {
             const en = &set.e[idx];
             const h = hashBlock(cpu, b);
             en.* = .{ .pc = pc, .gen = cur_gen, .hash = h, .end_pc = b.end_pc, .ninsn = b.ninsn, .state = 1, .count = 0, .code = 0 };
+            set.fb[idx] = 0;
+            set.fbc[idx] = 0;
             match = en;
         }
         const en = match.?;
+        const eidx: usize = if (en == &set.e[0]) 0 else 1;
         if (en.state == 4) {
             const h = hashBlock(cpu, b);
             en.* = .{ .pc = pc, .gen = cur_gen, .hash = h, .end_pc = b.end_pc, .ninsn = b.ninsn, .state = 1, .count = 0, .code = 0, .chain_code = 0, .epoch = 0 };
+            set.fb[eidx] = 0;
+            set.fbc[eidx] = 0;
         } else if (en.gen != cur_gen) {
             if (en.region_ninsn != 0) {
                 const rh = regionRawHash(cpu, b.host, en.region_ninsn);
@@ -6701,6 +6789,8 @@ pub const Jit = struct {
                 } else {
                     const h = hashBlock(cpu, b);
                     en.* = .{ .pc = pc, .gen = cur_gen, .hash = h, .end_pc = b.end_pc, .ninsn = b.ninsn, .state = 1, .count = 0, .code = 0, .chain_code = 0, .epoch = 0 };
+                    set.fb[eidx] = 0;
+                    set.fbc[eidx] = 0;
                 }
             } else {
                 const h = hashBlock(cpu, b);
@@ -6709,6 +6799,8 @@ pub const Jit = struct {
                     self.gen_revalidations += 1;
                 } else {
                     en.* = .{ .pc = pc, .gen = cur_gen, .hash = h, .end_pc = b.end_pc, .ninsn = b.ninsn, .state = 1, .count = 0, .code = 0, .chain_code = 0, .epoch = 0 };
+                    set.fb[eidx] = 0;
+                    set.fbc[eidx] = 0;
                 }
             }
         }
@@ -6718,7 +6810,7 @@ pub const Jit = struct {
             self.last_need = if (en.region_ninsn != 0) en.region_ninsn else en.ninsn;
             self.last_region = en.region_ninsn != 0;
             self.last_abs = en.chain_code == 0;
-            return en.code;
+                return en.code;
         }
         if (en.state == 3) {
             self.refused_execs += 1;
@@ -6735,8 +6827,11 @@ pub const Jit = struct {
                 en.chain_code = cres.chain_code;
                 en.hash = cres.hash;
                 en.region_ninsn = cres.region_ninsn;
+                set.fb[eidx] = cres.fallback_code;
+                set.fbc[eidx] = cres.fallback_chain_code;
                 en.epoch = self.chain_epoch;
                 en.state = 2;
+                self.markCodePage(pc);
                 self.compiled_blocks += 1;
                 self.compiled_execs += 1;
                 self.last_need = if (en.region_ninsn != 0) en.region_ninsn else en.ninsn;
@@ -6745,8 +6840,6 @@ pub const Jit = struct {
                 return cres.code;
             } else {
                 en.state = 3;
-                en.bad_op = @intFromEnum(last_error_op orelse H.generic);
-                en.bad_aux = last_error_aux;
                 self.refused_blocks += 1;
                 self.refused_execs += 1;
                 self.last_need = 0;
@@ -6778,7 +6871,9 @@ pub const Jit = struct {
             cpu.budget = left;
             cpu.icount +%= start - left;
         }
-        _ = tier.quiet(cpu);
+        runtime.tlb_r = @intFromPtr(&cpu.priv.tlb_r);
+        runtime.tlb_w = @intFromPtr(&cpu.priv.tlb_w);
+        runtime.el1_ptr = @intFromPtr(&cpu.priv.a64.el1);
         const irq = cpu.irq_pending;
         if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .entry, 0);
         const x: [*]u64 = @ptrCast(&regs.x);
@@ -6787,40 +6882,45 @@ pub const Jit = struct {
         const arena = cpu.opArena(Op);
         while (true) {
             if (left == 0) return tier.stopEvent(cpu, .budget, .budget, 0);
-            const b = cpu.lookupIn(tier.Blocks, regs.pc) catch |err| return switch (err) {
-                error.Misaligned => event(cpu, .misaligned, 0, regs.pc, 0),
-                error.PageFault => event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0),
-            };
-            if (b.ninsn > left) {
-                const e = decode.step(s) catch {
-                    cpu.priv.smc = 0;
-                    return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
+            const entry_pc = regs.pc;
+            var b_opt: ?*Block = null;
+            var code_opt: ?u64 = self.resolveFast(cpu, entry_pc);
+            if (code_opt == null) {
+                const b = cpu.lookupIn(tier.Blocks, entry_pc) catch |err| return switch (err) {
+                    error.Misaligned => event(cpu, .misaligned, 0, entry_pc, 0),
+                    error.PageFault => event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0),
                 };
-                cpu.priv.smc = 0;
-                switch (e) {
-                    .next => left -= 1,
-                    .jump => {
-                        left -= 1;
-                        if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .reference, cpu.priv.blocks.pcOf(b));
-                    },
-                    .trap => {
-                        if (h.trap == .counter) {
-                            branch.finishCounter(s, cpu.icount +% (start - left));
+                b_opt = b;
+                if (b.ninsn > left) {
+                    const e = decode.step(s) catch {
+                        cpu.priv.smc = 0;
+                        return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
+                    };
+                    cpu.priv.smc = 0;
+                    switch (e) {
+                        .next => left -= 1,
+                        .jump => {
                             left -= 1;
-                            self.bumpEpoch();
-                            continue;
-                        }
-                        if (h.trap == .syscall) left -= 1;
-                        return tier.trapEvent(cpu, regs);
-                    },
+                            if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .reference, cpu.priv.blocks.pcOf(b));
+                        },
+                        .trap => {
+                            if (h.trap == .counter) {
+                                branch.finishCounter(s, cpu.icount +% (start - left));
+                                left -= 1;
+                                self.bumpEpoch();
+                                continue;
+                            }
+                            if (h.trap == .syscall) left -= 1;
+                            return tier.trapEvent(cpu, regs);
+                        },
+                    }
+                    self.bumpEpoch();
+                    continue;
                 }
-                self.bumpEpoch();
-                continue;
+                code_opt = self.resolve(cpu, entry_pc, b);
             }
-            const first: [*]const Op = arena + cpu.opIndex(b.op);
-            const blk_pc = cpu.priv.blocks.pcOf(b);
-            _ = first;
-            if (self.resolve(cpu, regs.pc, b)) |code| {
+            if (code_opt) |code| {
+                const blk_pc = entry_pc;
                 if (left < self.last_need) {
                     const e = decode.step(s) catch {
                         cpu.priv.smc = 0;
@@ -6853,11 +6953,6 @@ pub const Jit = struct {
                 }
                 x[ops.zr] = 0;
                 runtime.left = left;
-                runtime.last_pc = regs.pc;
-                runtime.chain_left = chain_limit;
-                runtime.tlb_r = @intFromPtr(&cpu.priv.tlb_r);
-                runtime.tlb_w = @intFromPtr(&cpu.priv.tlb_w);
-                runtime.el1_ptr = @intFromPtr(&cpu.priv.a64.el1);
                 const mirror: [*]u64 = @ptrCast(@alignCast(self.pool.ptr));
                 if (self.last_abs) @memcpy(mirror[0..40], x[0..40]);
                 const f: *const fn ([*]u64, [*]const u8, [*]const u8) callconv(.c) u32 = @ptrFromInt(@as(usize, @intCast(code)));
@@ -6868,17 +6963,28 @@ pub const Jit = struct {
                     if (ret <= 3) {
                         if (ret == 3) self.chain_breaks += 1;
                         if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .compiled, blk_pc);
-                        _ = tier.quiet(cpu);
                         continue;
                     }
                     if (ret == 4) return runtime.helper_event;
+                    if (ret == 5) {
+                        const fpc = runtime.last_pc;
+                        const fset = &self.sets[setOf(fpc)];
+                        for (&fset.e, 0..) |*ae, ai| {
+                            if (ae.state == 2 and ae.pc == fpc and fset.fb[ai] != 0) {
+                                ae.code = fset.fb[ai];
+                                ae.chain_code = fset.fbc[ai];
+                                ae.epoch = self.chain_epoch;
+                                break;
+                            }
+                        }
+                        continue;
+                    }
                     // unknown code: treat as interpreter block below (should not happen)
                 } else if (ret < exit_handback_base) {
                     // early side exit at op k (compiled code already refunded
                     // the unexecuted tail into runtime.left)
                     self.side_exits += 1;
                     if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .compiled, blk_pc);
-                    _ = tier.quiet(cpu);
                     continue;
                 } else {
                     // hand-back before op k: interpreter finishes this pass.
@@ -6887,7 +6993,11 @@ pub const Jit = struct {
                     const k0: usize = ret - exit_handback_base;
                     const last_pc = runtime.last_pc;
                     var lb: *Block = cpu.lookupIn(tier.Blocks, last_pc) catch blk: {
-                        break :blk if (last_pc == blk_pc) b else return event(cpu, .fault, 0, 0, 0);
+                        if (last_pc == blk_pc) {
+                            if (b_opt) |bb| break :blk bb;
+                            break :blk cpu.lookupIn(tier.Blocks, blk_pc) catch return event(cpu, .fault, 0, 0, 0);
+                        }
+                        return event(cpu, .fault, 0, 0, 0);
                     };
                     var k: usize = k0;
                     while (k >= lb.ninsn) {
@@ -6906,7 +7016,6 @@ pub const Jit = struct {
                             left += lb.ninsn - (j + 1);
                         }
                         if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .decoded, lpc);
-                        _ = tier.quiet(cpu);
                         continue;
                     }
                     const j: usize = (@intFromPtr(r.op) - @intFromPtr(lfirst)) / @sizeOf(Op);
@@ -6934,14 +7043,13 @@ pub const Jit = struct {
                         },
                     }
                     if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .decoded, lpc);
-                    _ = tier.quiet(cpu);
                     continue;
                 }
             }
             // Interpreter path (block not compiled / refused / counting).
             // Compiled code charges its own blocks; the interpreter path
             // charges the full block up front as before.
-            const ib = cpu.lookupIn(tier.Blocks, regs.pc) catch |err| return switch (err) {
+            const ib = if (b_opt) |bb| bb else cpu.lookupIn(tier.Blocks, regs.pc) catch |err| return switch (err) {
                 error.Misaligned => event(cpu, .misaligned, 0, regs.pc, 0),
                 error.PageFault => event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0),
             };
@@ -6961,7 +7069,6 @@ pub const Jit = struct {
                     left += ib.ninsn - (j + 1);
                 }
                 if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .decoded, ib_pc);
-                _ = tier.quiet(cpu);
                 continue;
             }
             const j: usize = (@intFromPtr(r.op) - @intFromPtr(ib_first)) / @sizeOf(Op);
@@ -6989,7 +7096,6 @@ pub const Jit = struct {
                 },
             }
             if (irq) |p| if (p.* != 0) return tier.stopEvent(cpu, .interrupt, .decoded, ib_pc);
-            _ = tier.quiet(cpu);
         }
     }
 
@@ -6999,40 +7105,6 @@ pub const Jit = struct {
             self.lookups, self.compiled_execs, self.interp_blocks, self.compiled_blocks, self.refused_blocks, self.refused_execs, self.gen_revalidations, self.handbacks, self.side_exits, self.used,
         }) catch return;
         _ = std.os.linux.write(2, s.ptr, s.len);
-        var hist: [256]u64 = @splat(0);
-        var bcnt: [256]u32 = @splat(0);
-        for (self.sets) |set| {
-            for (set.e) |en| {
-                if (en.state == 3 and en.count != 0 and en.bad_op < 256) {
-                    hist[en.bad_op] += en.count;
-                    bcnt[en.bad_op] += 1;
-                }
-            }
-        }
-        var line: [1024]u8 = undefined;
-        var off: usize = 0;
-        const head = std.fmt.bufPrint(line[off..], "[jit] refused_by_op:", .{}) catch "";
-        off += head.len;
-        for (0..256) |k| {
-            if (hist[k] != 0 and off + 80 < line.len) {
-                const tag = @tagName(@as(H, @enumFromInt(k)));
-                const part = std.fmt.bufPrint(line[off..], " {s}={d}/{d}", .{ tag, bcnt[k], hist[k] }) catch "";
-                off += part.len;
-            }
-        }
-        if (off + 1 < line.len) {
-            line[off] = '\n';
-            _ = std.os.linux.write(2, &line, off + 1);
-        }
-        for (self.sets) |set| {
-            for (set.e) |en| {
-                if (en.state == 3 and en.bad_op == @intFromEnum(H.generic) and en.count >= 100000) {
-                    var gbuf: [128]u8 = undefined;
-                    const gs = std.fmt.bufPrint(&gbuf, "[jit] hotgeneric pc=0x{x} word=0x{x} count={d} ninsn={d}\n", .{ en.pc, en.bad_aux, en.count, en.ninsn }) catch continue;
-                    _ = std.os.linux.write(2, gs.ptr, gs.len);
-                }
-            }
-        }
     }
 };
 
