@@ -157,6 +157,23 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(a64_classify);
 
+    // Native arm64 system-mode driver (kwemu-sys): boots an arm64 Linux
+    // Image/initrd on a virtual machine with FDT, PL011, GICv2 and timer,
+    // plus the x86-64 native JIT tier for hot blocks. Linux x86-64 only.
+    const sysmachine_supported = native.result.os.tag == .linux and native.result.cpu.arch == .x86_64;
+    if (sysmachine_supported) {
+        const sysmachine_native = b.addExecutable(.{
+            .name = "kwemu-sys",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/sysmachine.zig"),
+                .target = native,
+                .optimize = optimize,
+                .imports = &.{ .{ .name = "kw_h", .module = kw_h_native }, .{ .name = "kwemu_options", .module = kw_opts_mod } },
+            }),
+        });
+        b.installArtifact(sysmachine_native);
+    }
+
     // ---- tests -------------------------------------------------------------------
     // A64 guests under kwemu (native and wasm64) against qemu-aarch64 (the
     // comparison is skipped, with a note, without qemu-aarch64 on PATH).
