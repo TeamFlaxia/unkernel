@@ -9,13 +9,21 @@
 //! (retired instructions, see `finishCounter`), CNTFRQ_EL0 and the ID
 //! registers Linux emulates for EL0 (`idReg`).
 //!
-//! ILLEGAL: HVC, SMC, HLT, DCPS, ERET, DRPS, UDF (decode.zig), the PAC
-//! branch forms (BRAA, RETAA, ...), MSR (immediate) PSTATE fields, SYSL,
-//! SB, DSB nXS, and every system register or SYS operation not listed in
-//! `sysreg` and `sysOp`.
+//! ILLEGAL: HVC, SMC, HLT, DCPS, DRPS, UDF (decode.zig), the PAC
+//! branch forms (BRAA, RETAA, ...), MSR (immediate) PSTATE fields other
+//! than DAIFSet/DAIFClr in EL1 mode, SYSL, SB, DSB nXS, and every system
+//! register or SYS operation not listed in `sysreg` and `sysOp`.
+//!
+//! E0-a EL1 slice (`state.El1State`, gated on `el1_active`, off by
+//! default so EL0 behaviour is unchanged): MRS/MSR of the EL1 system
+//! registers in `el1Reg`, MSR-immediate DAIFSet/DAIFClr, SVC from EL0
+//! taken to VBAR_EL1+0 instead of exiting to the host, and ERET from
+//! EL1. EL1 translation (TTBR/TCR/SCTLR/MAIR) is storage only.
 
+const std = @import("std");
 const c = @import("common.zig");
 const core = @import("../cpu/core.zig");
+const ops = @import("ops.zig");
 
 pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
     if (inst & 0x7c00_0000 == 0x1400_0000) return branchImm(s, inst);
@@ -54,6 +62,10 @@ fn condBranch(s: c.St, inst: u32) c.Exit {
 }
 
 fn branchReg(s: c.St, inst: u32) c.Exit {
+    // ERET (only the base encoding in E0-a; ERETAA/ERETABAA stay ILLEGAL):
+    // a `generic` op in the tier, so it shares the SVC-to-EL1 return
+    // discipline (see svcToEl1).
+    if (inst == 0xd69f_03e0) return eret(s, inst);
     // opc<24:21> op2<20:16> = 11111, op3<15:10> = 0, op4<4:0> = 0
     if (inst & 0x001f_fc1f != 0x001f_0000) return c.ill(s, inst);
     const target = c.xr(s, c.rn(inst));
@@ -69,10 +81,97 @@ fn branchReg(s: c.St, inst: u32) c.Exit {
 fn exception(s: c.St, inst: u32) c.Exit {
     // opc<23:21>, op2<4:2>, LL<1:0>
     return switch (inst & 0x00e0_001f) {
-        0x0000_0001 => c.syscall(s), // SVC #imm16 (Linux ignores the immediate)
+        0x0000_0001 => svc(s, inst), // SVC #imm16 (Linux ignores the immediate)
         0x0020_0000 => c.breakpoint(s, inst), // BRK #imm16
         else => c.ill(s, inst), // HVC, SMC, HLT, TCANCEL, DCPS
     };
+}
+
+/// SVC: to the host (KW_EV_SYSCALL) as before, except in EL1 mode from
+/// EL0, where it is a guest exception taken at VBAR_EL1. The vector
+/// offset is always 0x0 (synchronous from a lower EL; the 0x80-step
+/// alignment and the other vectors are later slices), so the handler
+/// goes at VBAR_EL1 itself.
+fn svc(s: c.St, inst: u32) c.Exit {
+    const e = &s.priv().el1;
+    if (!e.el1_active or e.current_el != 0) return c.syscall(s);
+    e.elr_el1 = s.r.pc +% 4;
+    // SPSR_EL1 snapshot: NZCV from regs.nzcv, DAIF from the stored
+    // field, EL[3:2] = the source EL (0 here; SPSR records where ERET
+    // returns to), SPSel = 1 (SP_EL1 in use). Simplification: SPSel and
+    // EL are written as separate fields, not the architectural M[4:0]
+    // encoding; ERET reads them back the same way.
+    const src_el: u64 = e.current_el;
+    e.spsr_el1 = (s.r.nzcv & 0xf000_0000) | (@as(u64, e.daif & 0xf) << 6) | (@as(u64, 1) << 4) | (src_el << 2);
+    e.sp_el0 = s.r.sp;
+    s.r.sp = e.sp_el1;
+    e.current_el = 1;
+    // NZCV is not touched: the handler sees the EL0 flags, and ERET
+    // restores them from SPSR_EL1 if the handler changed them.
+    return redirect(s, inst, e.vbar_el1);
+}
+
+/// ERET: restore PSTATE from SPSR_EL1 and jump to ELR_EL1. Only in EL1
+/// mode at EL1; anything else stays ILLEGAL, exactly as before E0-a.
+fn eret(s: c.St, inst: u32) c.Exit {
+    const e = &s.priv().el1;
+    if (!e.el1_active or e.current_el != 1) return c.ill(s, inst);
+    const spsr = e.spsr_el1;
+    s.r.nzcv = (s.r.nzcv & ~@as(u32, 0xf000_0000)) | (@as(u32, @truncate(spsr)) & 0xf000_0000);
+    e.daif = @truncate((spsr >> 6) & 0xf);
+    const to_el: u64 = (spsr >> 2) & 3;
+    const spsel = (spsr >> 4) & 1 != 0;
+    e.sp_el1 = s.r.sp; // the handler's SP adjustments persist
+    if (to_el == 0 or !spsel) s.r.sp = e.sp_el0;
+    e.current_el = @truncate(to_el);
+    return redirect(s, inst, e.elr_el1);
+}
+
+/// Retire an instruction that transfers control to `target` in EL1 mode
+/// (SVC entry, ERET), without exiting to the host.
+///
+/// Returns `.next` with pc preset to target - 4: the reference loop
+/// (decode.exec) advances pc by 4 for `.next`, landing on target. In
+/// the decoded-op tier the instruction is a block-ending `generic` op
+/// followed by a `goto` whose immediate is pc + 4; execGeneric cannot
+/// take a `.jump` from a generic op (unreachable there), and returning
+/// `.next` would fall into that goto. So patch the goto immediate of
+/// every decoded block that ends in this instruction to `target`
+/// (patchBlockGoto), which runOps then executes. In the reference loop
+/// and in tier single-stepping there is no goto to patch and the pc
+/// preset does the job. The patch search is O(nblocks) per EL1 entry;
+/// acceptable for the E0-a slice (exceptions are rare), to be replaced
+/// when the tier learns a real EL1 transfer op.
+fn redirect(s: c.St, inst: u32, target: u64) c.Exit {
+    patchBlockGoto(s, s.r.pc, inst, target);
+    s.r.pc = target -% 4;
+    return .next;
+}
+
+/// Point the trailing `goto` of every decoded block ending in the
+/// `generic` op `inst` at `pc` at `target` (see redirect). Only blocks
+/// in the same page can contain pc (a block never crosses a page).
+fn patchBlockGoto(s: c.St, pc: u64, inst: u32, target: u64) void {
+    const arena = s.m.opArena(ops.Op);
+    for (&s.m.priv.blocks.cold) |*b| {
+        if (b.op == std.math.maxInt(u32)) continue; // kwemu.op_gone
+        const bpc = s.m.priv.blocks.pcOf(b);
+        if (bpc == std.math.maxInt(u64)) continue; // empty way
+        if (bpc & ~@as(u64, 0xfff) != pc & ~@as(u64, 0xfff)) continue;
+        const base = s.m.opIndex(b.op);
+        var cur = bpc;
+        for (0..b.ninsn) |k| {
+            const o = arena[base + k];
+            if (cur == pc) {
+                if (o.h == .generic and o.aux() == inst and k + 1 < b.n) {
+                    const nxt = &arena[base + k + 1];
+                    if (nxt.h == .goto) nxt.imm = target;
+                }
+                break;
+            }
+            cur = ops.nextPc(o, cur);
+        }
+    }
 }
 
 fn system(s: c.St, inst: u32) c.Error!c.Exit {
@@ -101,6 +200,19 @@ fn system(s: c.St, inst: u32) c.Error!c.Exit {
                 6 => {}, // ISB: nothing is fetched ahead
                 else => return c.ill(s, inst), // DSB nXS (FEAT_XS), TCOMMIT, SB (FEAT_SB), unallocated
             },
+            // MSR (immediate) PSTATE: DAIFSet (op2 = 6) / DAIFClr
+            // (op2 = 7), CRm = imm4. EL1 mode only; everything else in
+            // this space (SPSEL, PAN, SSBS, ...) stays ILLEGAL, as do
+            // DAIFSet/Clr themselves while EL1 mode is off.
+            4 => {
+                const e = &s.priv().el1;
+                if (!e.el1_active) return c.ill(s, inst);
+                switch (op2) {
+                    6 => e.daif |= crm,
+                    7 => e.daif &= ~crm,
+                    else => return c.ill(s, inst),
+                }
+            },
             else => return c.ill(s, inst),
         }
         return .next;
@@ -110,6 +222,51 @@ fn system(s: c.St, inst: u32) c.Error!c.Exit {
         return sysOp(s, inst, op1, crn, crm, op2, rt);
     }
     // op0 = 2 (debug registers: Linux traps EL0 DCC access) or 3: MRS / MSR (register)
+    // E0-a: the EL1 system registers, while EL1 mode is on (the EL0
+    // access check is not modelled yet: the gate is el1_active alone).
+    // While it is off these encodings fall through to `sysreg`, which
+    // does not list them, so they stay ILLEGAL exactly as before.
+    if (s.priv().el1.el1_active) {
+        if (el1Reg(op0, op1, crn, crm, op2)) |r| {
+            const e = &s.priv().el1;
+            if (l) {
+                // MRS SP_EL1 at EL1 reads the live SP (regs.sp); at EL0
+                // it reads the banked value a later entry will load.
+                const val: u64 = switch (r) {
+                    .vbar_el1 => e.vbar_el1,
+                    .elr_el1 => e.elr_el1,
+                    .spsr_el1 => e.spsr_el1,
+                    .sp_el1 => if (e.current_el == 1) s.r.sp else e.sp_el1,
+                    .sctlr_el1 => e.sctlr_el1,
+                    .ttbr0_el1 => e.ttbr0_el1,
+                    .ttbr1_el1 => e.ttbr1_el1,
+                    .tcr_el1 => e.tcr_el1,
+                    .mair_el1 => e.mair_el1,
+                };
+                c.setX(s, rt, val);
+            } else {
+                const x = c.xr(s, rt);
+                switch (r) {
+                    .vbar_el1 => e.vbar_el1 = x,
+                    .elr_el1 => e.elr_el1 = x,
+                    .spsr_el1 => {
+                        e.spsr_el1 = x;
+                        e.daif = @truncate((x >> 6) & 0xf);
+                    },
+                    .sp_el1 => {
+                        e.sp_el1 = x;
+                        if (e.current_el == 1) s.r.sp = x;
+                    },
+                    .sctlr_el1 => e.sctlr_el1 = x,
+                    .ttbr0_el1 => e.ttbr0_el1 = x,
+                    .ttbr1_el1 => e.ttbr1_el1 = x,
+                    .tcr_el1 => e.tcr_el1 = x,
+                    .mair_el1 => e.mair_el1 = x,
+                }
+            }
+            return .next;
+        }
+    }
     const v = sysreg(op0, op1, crn, crm, op2) orelse return c.ill(s, inst);
     if (l) {
         if (v == .cntvct_el0) {
@@ -244,6 +401,28 @@ fn sysreg(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) ?SysReg {
 }
 fn enc(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) u32 {
     return (op0 << 14) | (op1 << 11) | (crn << 7) | (crm << 3) | op2;
+}
+
+const El1Reg = enum { vbar_el1, elr_el1, spsr_el1, sp_el1, sctlr_el1, ttbr0_el1, ttbr1_el1, tcr_el1, mair_el1 };
+
+/// The EL1 system registers of E0-a, by (op0, op1, CRn, CRm, op2) -- all
+/// S3_0 (op0 = 3, op1 = 0): VBAR_EL1 C12/C0/0, ELR_EL1 C4/C0/1,
+/// SPSR_EL1 C4/C0/0, SP_EL1 C4/C1/0, SCTLR_EL1 C1/C0/0, TTBR0_EL1
+/// C2/C0/0, TTBR1_EL1 C2/C0/1, TCR_EL1 C2/C0/2, MAIR_EL1 C10/C2/0.
+/// None of them is in the EL0 `sysreg` list, so there is no overlap.
+fn el1Reg(op0: u32, op1: u32, crn: u32, crm: u32, op2: u32) ?El1Reg {
+    return switch (enc(op0, op1, crn, crm, op2)) {
+        enc(3, 0, 12, 0, 0) => .vbar_el1,
+        enc(3, 0, 4, 0, 1) => .elr_el1,
+        enc(3, 0, 4, 0, 0) => .spsr_el1,
+        enc(3, 0, 4, 1, 0) => .sp_el1,
+        enc(3, 0, 1, 0, 0) => .sctlr_el1,
+        enc(3, 0, 2, 0, 0) => .ttbr0_el1,
+        enc(3, 0, 2, 0, 1) => .ttbr1_el1,
+        enc(3, 0, 2, 0, 2) => .tcr_el1,
+        enc(3, 0, 10, 2, 0) => .mair_el1,
+        else => null,
+    };
 }
 
 /// SYS: the cache maintenance EL0 may use (Linux sets SCTLR_EL1.UCI and
