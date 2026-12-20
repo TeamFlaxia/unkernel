@@ -112,7 +112,7 @@ export interface JitStats {
 	maxRetained: number;
 	/** ArrayBuffers allocated to prompt a collection (retained above RETAINED_NUDGE). */
 	gcNudges: number;
-	/** Compiles refused because retained reached RETAINED_LIMIT (kwemu interprets those blocks). */
+	/** Compiles answered -2 (busy) because retained reached RETAINED_LIMIT: kwemu keeps the block and retries it when hot. */
 	refused: number;
 }
 

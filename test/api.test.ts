@@ -1201,7 +1201,9 @@ console.log(stdout.trim());
 			results.push(r);
 			if (r === 0) host.free(1 + (i % 7));
 		}
-		assert.deepEqual(results, [0, 0, 0, 0, -1, -1]);
+		// The last two are busy (-2), not failures: the engine has not collected
+		// the freed modules yet, so kwemu keeps the blocks and retries them when hot.
+		assert.deepEqual(results, [0, 0, 0, 0, -2, -2]);
 		const st = host.stats;
 		assert.deepEqual({ compiled: st.compiled, freed: st.freed, live: st.live, failed: st.failed, refused: st.refused, collected: st.collected, retained: st.retained, maxRetained: st.maxRetained },
 			{ compiled: 4, freed: 4, live: 0, failed: 0, refused: 2, collected: 0, retained: 4, maxRetained: 4 });
