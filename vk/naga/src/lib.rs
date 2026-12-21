@@ -52,21 +52,53 @@ pub(crate) type HashSet<K> = std::collections::HashSet<K, FixedState>;
 
 #[no_mangle]
 pub extern "C" fn kwvk_alloc(len: usize) -> *mut u8 {
-	let mut v: Vec<u8> = Vec::with_capacity(len.max(1));
-	let p = v.as_mut_ptr();
-	std::mem::forget(v);
-	p
+	if len == 0 {
+		// Non-null dangling pointer; kwvk_free(ptr, 0) returns before
+		// dereferencing or reconstructing it.
+		return std::ptr::NonNull::<u8>::dangling().as_ptr();
+	}
+	// A Box<[u8]> holds exactly `len` bytes, so kwvk_free can rebuild the
+	// identical layout. Vec::with_capacity only guarantees >= len (UB).
+	let boxed: Box<[u8]> = vec![0u8; len].into_boxed_slice();
+	Box::into_raw(boxed) as *mut u8
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn kwvk_free(ptr: *mut u8, len: usize) {
-	drop(Vec::from_raw_parts(ptr, 0, len.max(1)));
+	if ptr.is_null() || len == 0 {
+		// No Box was allocated for a null pointer or a zero-length request
+		// (kwvk_alloc returned a dangling pointer): nothing to reclaim.
+		return;
+	}
+	// SAFETY: ptr/len describe exactly one Box<[u8]> produced by kwvk_alloc
+	// (Box::into_raw of a slice of exactly `len`), so rebuilding the slice
+	// and the Box reclaims the same allocation with the same layout.
+	unsafe {
+		let slice = std::slice::from_raw_parts_mut(ptr, len);
+		drop(Box::from_raw(slice));
+	}
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn kwvk_translate(spv: *const u8, spv_len: usize, opts: *const u8, opts_len: usize) -> *mut u8 {
-	let spv = std::slice::from_raw_parts(spv, spv_len);
-	let opts = std::str::from_utf8(std::slice::from_raw_parts(opts, opts_len)).unwrap_or("");
+	// Null, empty or implausible buffers cannot form a valid slice; treat
+	// them as empty so from_raw_parts is never called on them.
+	let spv: &[u8] = if spv.is_null() || spv_len == 0 || spv_len > isize::MAX as usize {
+		&[]
+	} else {
+		// SAFETY: spv is non-null, spv_len <= isize::MAX, and the WASM
+		// caller contract guarantees spv_len readable bytes for this call.
+		unsafe { std::slice::from_raw_parts(spv, spv_len) }
+	};
+	let opts: &str = if opts.is_null() || opts_len == 0 || opts_len > isize::MAX as usize {
+		""
+	} else {
+		// SAFETY: opts is non-null, opts_len <= isize::MAX, and the caller
+		// guarantees opts_len readable bytes for this call; invalid UTF-8
+		// is handled below by the unwrap_or fallback.
+		let bytes = unsafe { std::slice::from_raw_parts(opts, opts_len) };
+		std::str::from_utf8(bytes).unwrap_or("")
+	};
 	let json = match translate(spv, &Opts::parse(opts)) {
 		Ok(s) => s,
 		Err(e) => {
@@ -81,7 +113,15 @@ pub unsafe extern "C" fn kwvk_translate(spv: *const u8, spv_len: usize, opts: *c
 	out.extend_from_slice(json.as_bytes());
 	let len = out.len();
 	let p = kwvk_alloc(len);
-	std::ptr::copy_nonoverlapping(out.as_ptr(), p, len);
+	if p.is_null() {
+		// Allocation failed (or nothing to copy); never pass null to
+		// copy_nonoverlapping, even with a zero count.
+		return p;
+	}
+	// SAFETY: p points to a fresh allocation of exactly len bytes from
+	// kwvk_alloc; out.as_ptr() is valid for len bytes and the two regions
+	// cannot overlap.
+	unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), p, len) };
 	p
 }
 
@@ -1271,5 +1311,51 @@ mod tests {
 		for f in ["subgroupneg.v13.comp.spv", "subgroupneg.v13.comp.opt.spv"] {
 			assert!(tr(f, "subgroupSize=32").contains("\"requires\":[\"subgroups\"]"), "{}", f);
 		}
+	}
+
+	// FFI allocator contract: free must rebuild exactly what alloc made,
+	// including the zero-length (dangling pointer) case.
+	#[test]
+	fn alloc_free_roundtrip() {
+		for len in [0usize, 1, 4, 4096] {
+			let p = super::kwvk_alloc(len);
+			assert!(!p.is_null());
+			// SAFETY: p is a fresh allocation of exactly len bytes; for
+			// len == 0 write_bytes is a no-op on a dangling pointer.
+			unsafe { std::ptr::write_bytes(p, 0x5a, len) };
+			// SAFETY: p/len came from kwvk_alloc above.
+			unsafe { super::kwvk_free(p, len) };
+		}
+	}
+
+	// Null pointers and zero lengths are ignored, never dereferenced.
+	#[test]
+	fn translate_null_inputs() {
+		// SAFETY: all inputs are null/zero and the fixed guards handle them.
+		unsafe {
+			let p = super::kwvk_translate(std::ptr::null(), 0, std::ptr::null(), 0);
+			assert!(!p.is_null());
+			let n = u32::from_le_bytes(std::slice::from_raw_parts(p, 4).try_into().unwrap()) as usize;
+			assert!(n > 0);
+			// SAFETY: p/4+n came from kwvk_translate/kwvk_alloc.
+			super::kwvk_free(p, 4 + n);
+		}
+	}
+
+	// Happy path through the real C ABI with a SPIR-V fixture.
+	#[test]
+	fn translate_ffi_happy_path() {
+		let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/test/shaders/");
+		let spv = std::fs::read(format!("{}barriercont.comp.spv", dir)).unwrap();
+		let o = "stage=compute\npushGroup=1";
+		// SAFETY: spv and o are live owned buffers for the call duration.
+		let p = unsafe { super::kwvk_translate(spv.as_ptr(), spv.len(), o.as_ptr(), o.len()) };
+		assert!(!p.is_null());
+		// SAFETY: p is a 4-byte-length-prefixed JSON buffer from kwvk_translate.
+		let n = unsafe { u32::from_le_bytes(std::slice::from_raw_parts(p, 4).try_into().unwrap()) as usize };
+		let json = unsafe { std::slice::from_raw_parts(p.add(4), n) };
+		assert!(std::str::from_utf8(json).unwrap().contains("\"wgsl\""));
+		// SAFETY: p/4+n came from kwvk_translate/kwvk_alloc.
+		unsafe { super::kwvk_free(p, 4 + n) };
 	}
 }
